@@ -88,4 +88,25 @@ if (process.argv[2]) {
   assert.ok(walls.length > 0 && walls.every(m => !m.landing || m.y === bounds.maxY), 'wall / ceiling hits must not report a landing');
   assert.ok(lands.length > 0 && lands.every(m => m.y === bounds.maxY && m.landing > 0), 'landings happen on the floor with the falling speed');
 }
-console.log('PASS: small fast horizontal fling, continuous release and no-gravity gentle put-down, landing-only squash signal');
+// 桌面模式拖到另一块显示器（follow: false）：只换范围、不平移，从屏幕 1 右边拖过去要从屏幕 2 左边进来，不能飞到屏幕 2 最右边
+{
+  const screen1 = { minX: 0, minY: 0, maxX: 1600, maxY: 900 }, screen2 = { minX: 1920, minY: 0, maxX: 3520, maxY: 900 };
+  const h = harness();
+  h.m.begin({ id: 4, x: 1500, y: 400, downX: 1600, downY: 450, px: 1600, py: 450, time: 0, physics: cfg, bounds: screen1, enabled: true });
+  h.m.pointer({ id: 4, px: 1900, py: 450, time: 16 }); h.frame();
+  h.m.update({ id: 4, bounds: screen2, physics: cfg, enabled: true, follow: false });
+  h.m.pointer({ id: 4, px: 2200, py: 450, time: 32 }); h.frame();
+  assert.ok(h.m.state.x >= screen2.minX && h.m.state.x < screen2.minX + 200, `entered screen 2 at ${h.m.state.x}, not from its left side`);
+  for (let i = 0; i < 60; i++) h.frame();
+  assert.ok(Math.abs(h.m.state.x - 2100) < 5, `settled at ${h.m.state.x}, not under the pointer`);
+  h.m.stop();
+}
+// 跟着 Claude 窗口（follow 缺省）：窗口挪了，她跟着平移
+{
+  const h = harness();
+  h.m.begin({ id: 5, x: 600, y: 300, downX: 700, downY: 400, px: 700, py: 400, time: 0, physics: cfg, bounds, enabled: true });
+  h.m.update({ id: 5, bounds: { minX: 100, minY: 50, maxX: 1700, maxY: 950 }, physics: cfg, enabled: true });
+  near(h.m.state.x, 700); near(h.m.state.y, 350); near(h.m.target.x, 700);
+  h.m.stop();
+}
+console.log('PASS: small fast horizontal fling, continuous release and no-gravity gentle put-down, landing-only squash signal, monitor switch without shift');

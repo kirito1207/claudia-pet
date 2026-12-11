@@ -111,6 +111,9 @@ namespace Claudia
         }
         Dictionary<string, object> MotionPacket() => new Dictionary<string, object> {
             ["id"] = motionId, ["bounds"] = MotionGeometry(), ["physics"] = PhysicsConfig(), ["enabled"] = PhysicsEnabled && PhysicsReady(PhysicsRanges),
+            // 范围变了要不要把她一起平移：Claude 窗口里是窗口挪了、她跟着走；桌面上是换了一块显示器，坐标本来就是屏幕绝对像素，不能平移
+            // （不然从屏幕 1 右边拖到屏幕 2，会被平移一个屏幕宽、直接飞到屏幕 2 最右边）
+            ["follow"] = !desktopMode,
         };
         void BeginDrag(double downX, double downY)
         {
