@@ -49,9 +49,15 @@
     }
     update(p) {
       if (p.id !== this.id || !this.phase) return;
-      const dx = p.bounds.minX - this.bounds.minX, dy = p.bounds.minY - this.bounds.minY;
-      this.state.x += dx; this.state.y += dy;
-      this.origin.x += dx; this.origin.y += dy; this.target.x += dx; this.target.y += dy;
+      // Inside the Claude window the bounds moving means the window moved: carry her along with it.
+      // On the desktop the bounds are a monitor's work area in absolute screen pixels; dragging onto another
+      // monitor only swaps the area, so she must not be shifted by the gap between monitors (that flung her
+      // to the far edge of the new screen) — the clamp in step() brings her in from the side she entered.
+      if (p.follow !== false) {
+        const dx = p.bounds.minX - this.bounds.minX, dy = p.bounds.minY - this.bounds.minY;
+        this.state.x += dx; this.state.y += dy;
+        this.origin.x += dx; this.origin.y += dy; this.target.x += dx; this.target.y += dy;
+      }
       this.bounds = p.bounds; this.cfg = p.physics; this.enabled = p.enabled;
     }
     schedule() {

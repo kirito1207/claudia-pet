@@ -1037,8 +1037,11 @@ class Pet:
 
     def motion_packet(self):
         x0, y0, x1, y1 = self.bounds()
+        # follow：范围变了要不要把她一起平移。Claude 窗口里是窗口挪了、她跟着走；桌面上（或 Claude 窗口不在、退回工作区时）
+        # 是换了一块显示器，坐标本来就是屏幕绝对像素，平移会让她从屏幕 1 右边拖过去时直接飞到屏幕 2 最右边
+        follow = not self.desktop_mode and self.claude_rect() is not None
         return {"id": self.motion_id, "physics": self.physics_config(), "enabled": self.physics_enabled(),
-                "bounds": {"minX": x0, "minY": y0, "maxX": x1, "maxY": y1}}
+                "bounds": {"minX": x0, "minY": y0, "maxX": x1, "maxY": y1}, "follow": follow}
 
     def begin_drag(self, down_x, down_y):
         self.stop_walk(None)
