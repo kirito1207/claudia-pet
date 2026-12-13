@@ -24,6 +24,7 @@ namespace Claudia
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "settings.json");
 
         /// <summary>桌面端的配置文件：商店版在 %LOCALAPPDATA%\Claude-Data\claude_*（或 Packages\Claude_*\LocalCache）下，安装版在 %APPDATA%\Claude。
+        /// 包名是 AnthropicPBC.Claude 时（issue #11）按同样的规律找 anthropicpbc.claude_* / AnthropicPBC.Claude_*：这两个目录名是照包名推的，没在真机上见过。
         /// 已经有的里面挑最近改过的；都没有就按商店版的位置新建</summary>
         static string DesktopConfig
         {
@@ -33,8 +34,8 @@ namespace Claudia
                 var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 var found = new List<string>();
                 void Add(string dir, string pattern, string sub) { try { if (Directory.Exists(dir)) foreach (var x in Directory.GetDirectories(dir, pattern)) found.Add(Path.Combine(x, sub, "claude_desktop_config.json")); } catch { } }
-                Add(Path.Combine(local, "Claude-Data"), "claude_*", "");
-                Add(Path.Combine(local, "Packages"), "Claude_*", Path.Combine("LocalCache", "Roaming", "Claude"));
+                foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Claude-Data"), name.ToLowerInvariant() + "_*", "");
+                foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Packages"), name + "_*", Path.Combine("LocalCache", "Roaming", "Claude"));
                 found.Add(Path.Combine(roaming, "Claude", "claude_desktop_config.json"));
                 var existing = found.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
                 if (existing != null) return existing;

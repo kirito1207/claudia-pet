@@ -401,7 +401,7 @@ namespace Claudia
                 finally { CloseHandle(h); }
             }
 
-            /// <summary>Claude 桌面端的进程（WindowsApps\Claude_*\app\Claude.exe）；名字同样叫 claude.exe 的 Claude Code 命令行不算</summary>
+            /// <summary>Claude 桌面端的进程（WindowsApps\Claude_*\app\Claude.exe，包名也可能是 AnthropicPBC.Claude，见 ClaudeDesktop）；名字同样叫 claude.exe 的 Claude Code 命令行不算</summary>
             public static HashSet<uint> ClaudeAppPids()
             {
                 var set = new HashSet<uint>();
@@ -410,8 +410,7 @@ namespace Claudia
                     try
                     {
                         var path = PathOf((uint)p.Id);
-                        if (path != null && path.IndexOf(@"\WindowsApps\Claude_", StringComparison.OrdinalIgnoreCase) >= 0
-                            && path.EndsWith(@"\app\claude.exe", StringComparison.OrdinalIgnoreCase)) set.Add((uint)p.Id);
+                        if (ClaudeDesktop.IsAppExe(path)) set.Add((uint)p.Id);
                     }
                     catch { }
                     finally { p.Dispose(); }

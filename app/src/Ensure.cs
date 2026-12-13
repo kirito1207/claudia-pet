@@ -49,7 +49,7 @@ namespace Claudia
                 try
                 {
                     var path = p.MainModule?.FileName ?? "";
-                    if (path.IndexOf(@"\WindowsApps\Claude_", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (!ClaudeDesktop.InPackage(path)) continue;
                     var t = p.StartTime.ToUniversalTime();
                     if (first == null || t < first) first = t;
                 }

@@ -458,6 +458,29 @@ namespace Claudia
             Console.WriteLine("PASS: update check compares version numbers and only takes GitHub release pages");
         }
 
+        /// <summary>认 Claude 桌面端的进程路径：两种包名都算，Claude Code 命令行、名字相近的别的包不算（issue #11）</summary>
+        static void TestClaudeDesktop()
+        {
+            var checks = new (string path, bool inPackage, bool appExe)[]
+            {
+                (@"C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc\app\Claude.exe", true, true),
+                (@"C:\Program Files\WindowsApps\AnthropicPBC.Claude_18.19841.1.0_x64__abcdefghijklm\app\Claude.exe", true, true),
+                (@"c:\program files\windowsapps\anthropicpbc.claude_18.19841.1.0_x64__abcdefghijklm\app\claude.exe", true, true),
+                (@"C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc\app\resources\claude.exe", true, false),
+                (@"C:\Users\me\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.345\a93061786b48\claude.exe", false, false),
+                (@"C:\Program Files\WindowsApps\SomeoneElse.Claude_1.0.0.0_x64__zzzz\app\Claude.exe", false, false),
+                (@"C:\Program Files\WindowsApps\ClaudeHelper_1.0.0.0_x64__zzzz\app\Claude.exe", false, false),
+                (@"C:\Program Files\WindowsApps\Other_1.0_x64__z\Claude_\app\Claude.exe", false, false),
+                (null, false, false), ("", false, false),
+            };
+            foreach (var (path, inPackage, appExe) in checks)
+            {
+                if (ClaudeDesktop.InPackage(path) != inPackage) throw new Exception($"InPackage({path}) should be {inPackage}");
+                if (ClaudeDesktop.IsAppExe(path) != appExe) throw new Exception($"IsAppExe({path}) should be {appExe}");
+            }
+            Console.WriteLine("PASS: Claude desktop is found under both package names (Claude, AnthropicPBC.Claude); Claude Code and look-alike packages are not");
+        }
+
         static void TestZOrder()
         {
             IntPtr claude = (IntPtr)100, other = (IntPtr)200, a = (IntPtr)1, b = (IntPtr)2, hidden = (IntPtr)9, app = (IntPtr)50;
@@ -485,7 +508,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
