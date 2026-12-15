@@ -458,10 +458,10 @@ namespace Claudia
             Console.WriteLine("PASS: update check compares version numbers and only takes GitHub release pages");
         }
 
-        /// <summary>认 Claude 桌面端的进程路径：两种包名都算，Claude Code 命令行、名字相近的别的包不算（issue #11）</summary>
+        /// <summary>认 Claude 桌面端的进程路径：商店版两种包名和安装版都算，Claude Code 命令行、启动器、名字相近的别的包不算（issue #11）</summary>
         static void TestClaudeDesktop()
         {
-            var checks = new (string path, bool inPackage, bool appExe)[]
+            var checks = new (string path, bool desktop, bool appExe)[]
             {
                 (@"C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc\app\Claude.exe", true, true),
                 (@"C:\Program Files\WindowsApps\AnthropicPBC.Claude_18.19841.1.0_x64__abcdefghijklm\app\Claude.exe", true, true),
@@ -471,14 +471,20 @@ namespace Claudia
                 (@"C:\Program Files\WindowsApps\SomeoneElse.Claude_1.0.0.0_x64__zzzz\app\Claude.exe", false, false),
                 (@"C:\Program Files\WindowsApps\ClaudeHelper_1.0.0.0_x64__zzzz\app\Claude.exe", false, false),
                 (@"C:\Program Files\WindowsApps\Other_1.0_x64__z\Claude_\app\Claude.exe", false, false),
+                (@"C:\Users\me\AppData\Local\AnthropicClaude\app-19.9903.1\claude.exe", true, true),
+                (@"C:\Users\me\AppData\Local\AnthropicClaude\app-1.0.0\Claude.exe", true, true),
+                (@"C:\Users\me\AppData\Local\AnthropicClaude\claude.exe", false, false),
+                (@"C:\Users\me\AppData\Local\AnthropicClaude\app-19.9903.1\resources\claude.exe", false, false),
+                (@"C:\Users\me\AppData\Local\AnthropicClaude\app-\claude.exe", false, false),
+                (@"C:\Users\me\AppData\Roaming\Claude\claude-code\2.1.345\a93061786b48\claude.exe", false, false),
                 (null, false, false), ("", false, false),
             };
-            foreach (var (path, inPackage, appExe) in checks)
+            foreach (var (path, desktop, appExe) in checks)
             {
-                if (ClaudeDesktop.InPackage(path) != inPackage) throw new Exception($"InPackage({path}) should be {inPackage}");
+                if (ClaudeDesktop.IsDesktopProcess(path) != desktop) throw new Exception($"IsDesktopProcess({path}) should be {desktop}");
                 if (ClaudeDesktop.IsAppExe(path) != appExe) throw new Exception($"IsAppExe({path}) should be {appExe}");
             }
-            Console.WriteLine("PASS: Claude desktop is found under both package names (Claude, AnthropicPBC.Claude); Claude Code and look-alike packages are not");
+            Console.WriteLine("PASS: Claude desktop is found under both store package names and as the installer (AnthropicClaude) build; Claude Code, the launcher and look-alikes are not");
         }
 
         static void TestZOrder()

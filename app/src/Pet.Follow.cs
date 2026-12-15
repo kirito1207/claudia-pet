@@ -401,7 +401,7 @@ namespace Claudia
                 finally { CloseHandle(h); }
             }
 
-            /// <summary>Claude 桌面端的进程（WindowsApps\Claude_*\app\Claude.exe，包名也可能是 AnthropicPBC.Claude，见 ClaudeDesktop）；名字同样叫 claude.exe 的 Claude Code 命令行不算</summary>
+            /// <summary>Claude 桌面端的进程（商店版 WindowsApps\Claude_*\app\Claude.exe 或安装版 AnthropicClaude\app-*\claude.exe，见 ClaudeDesktop）；名字同样叫 claude.exe 的 Claude Code 命令行不算</summary>
             public static HashSet<uint> ClaudeAppPids()
             {
                 var set = new HashSet<uint>();

@@ -49,7 +49,7 @@ namespace Claudia
                 try
                 {
                     var path = p.MainModule?.FileName ?? "";
-                    if (!ClaudeDesktop.InPackage(path)) continue;
+                    if (!ClaudeDesktop.IsDesktopProcess(path)) continue;
                     var t = p.StartTime.ToUniversalTime();
                     if (first == null || t < first) first = t;
                 }
