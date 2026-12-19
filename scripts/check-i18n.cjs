@@ -13,8 +13,16 @@ const SKIP = [/^web[\\/]i18n[\\/]/];
 // Lines that may keep CJK. Each entry: file pattern, line pattern, reason. Anything else is a violation.
 const ALLOW = [
   [/^web[\\/]index\.html$/, /zh-CN-u-ca-chinese/, 'lunar calendar formatter locale'],
-  [/./, /\b(Store\.Log|store\.log|console\.(log|warn|error|debug)|print)\(/, 'log line, never shown to the user'],
+  [/./, /\b(Store\.Log|store\.log|console\.(log|warn|error|debug))\(/, 'log line, never shown to the user'],
   [/^web[\\/]/, /\bconsole\./, 'console output'],
+  [/^app[\\/]src[\\/]|^linux[\\/]/, /(^|[^\w.])[Ll]og\(/, 'log line (Store.Log / store.log), never shown to the user'],
+  [/^linux[\\/]claudia[\\/]web\.py$/, /print\(f"\[网页\]/, 'relays the page console to the terminal log'],
+  [/^web[\\/]effects\.js$/, /floatingGlyphs/, 'decorative floating glyphs, no meaning to translate'],
+  [/^web[\\/]quota-bars\.js$/, /LEGACY_KIND|const SEG =|const SEPARATOR =|'剩余'/, 'format tokens of quota text written by an older plugin'],
+  [/^app[\\/]src[\\/]Pet\.Fullscreen\.cs$/, /./, 'diagnostic text that only goes to the log'],
+  [/^app[\\/]src[\\/]RenderRecovery\.cs$/, /InvalidOperationException\(|FailFast\(/, 'exception and crash text for the log, never shown'],
+  [/^linux[\\/](un)?install\.sh$/, /^\s*M_[A-Z]+=/, 'installer message table: one block per language chosen by $LANG, before any locale file exists'],
+  [/^plugin[\\/]\.claude-plugin[\\/]plugin\.json$/, /"description"/, 'metadata shown by the Claude Code plugin manager, not by claudia-pet'],
 ];
 
 function stripJsLike(src, { csharp = false } = {}) {
