@@ -122,7 +122,7 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
   let chromium;
   try { ({ chromium } = require('playwright')); } catch { console.log('SKIP: page checks (no Playwright)'); return; }
   const previews = process.env.I18N_PREVIEW_DIR || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Temp', 'claudia-i18n-preview');
-  fs.mkdirSync(previews, { recursive: true });
+  for (const dir of [previews, ...LOCALES.map(loc => path.join(previews, loc))]) fs.mkdirSync(dir, { recursive: true });
   const { pathToFileURL } = require('url');
   const browser = await chromium.launch(launchOptions);
   const pseudo = pseudoZh();
@@ -196,21 +196,21 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
       await page.close();
     }
 
-    // ======== settings page in a longer language ========
-    {
+    // ======== settings page in a longer language: the pseudo-locale, then every real language (en is the longest) ========
+    for (const [name, table] of [[PSEUDO, pseudo], ...LOCALES.map(loc => [loc, null])]) {
       const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 528, height: 760 } });
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
       await page.goto(pathToFileURL(path.join(root, 'web/settings.html')).href);
-      const state = { version: 'test', language: 'en', locale: PSEUDO, size: 1, textSize: 1, textLinked: true, physicsEnabled: true, idleEnabled: true, idleFrequency: 'normal', clickBounce: true,
+      const state = { version: 'test', language: table ? 'en' : name, locale: name, size: 1, textSize: 1, textLinked: true, physicsEnabled: true, idleEnabled: true, idleFrequency: 'normal', clickBounce: true,
         notifyResults: true, notifyWaiting: true, notifyBackgroundOnly: true, ceilingBounce: true, physics: { gravity: 1400, throwPower: 1, restitution: .72, groundFriction: 3, elasticity: .12 }, physicsRanges: physics,
         deskLayer: 'yield', hotkeys: [{ id: 'off', label: 'x' }, { id: 'p', label: 'Ctrl + Alt + P' }], hideHotkey: 'p', hotkeyFailed: false,
         integrations: [{ id: 'plugin', label: 'Claude Code plugin', note: 'Session status and quota; calls her out when a session starts. Applies to new sessions', installed: true }, { id: 'mcp', label: 'Claude desktop (MCP)', note: 'x', installed: false, warn: true }],
         pets: [{ id: 'main', index: 1, self: true, name: 'claudia', mode: 'claude' }, { id: 'p2', index: 2, name: '', mode: 'desktop', online: false }, { id: 'p3', index: 3, name: '', mode: 'desktop' }], maxPets: 5,
         update: { latest: '9.9.9', newer: true, checkedAt: 1764300000, url: 'https://github.com/x/y' }, appVersion: '1.0.0', clickThrough: false };
-      await page.evaluate(([s, table, loc]) => { I18n.define(loc, table); setState(s); }, [state, pseudo, PSEUDO]);
-      assert.equal(await page.evaluate(() => document.documentElement.lang), PSEUDO);
+      await page.evaluate(([s, table, loc]) => { if (table) I18n.define(loc, table); setState(s); }, [state, table, name]);
+      assert.equal(await page.evaluate(() => document.documentElement.lang), name);
       const overflow = () => page.evaluate(() => {
         const bad = [];
         for (const el of document.querySelectorAll('.tag, .seg button, .pet-line .k, button, .tabs button, .item .ctl, h2, .val')) {
@@ -226,10 +226,10 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
         await page.evaluate(tab => showTab(tab), tab);
         for (const width of [388, 420, 528, 760]) {
           await page.setViewportSize({ width, height: 760 });
-          assert.deepEqual(await overflow(), [], `${tab} in the longer language at ${width}px`);
+          assert.deepEqual(await overflow(), [], `${tab} in ${name} at ${width}px`);
         }
         await page.setViewportSize({ width: 528, height: 760 });
-        await page.screenshot({ path: path.join(previews, `settings-${tab}-pseudo.png`), fullPage: true });
+        await page.screenshot({ path: table ? path.join(previews, `settings-${tab}-pseudo.png`) : path.join(previews, name, `settings-${tab}.png`), fullPage: true });
       }
       assert.deepEqual(errors, []);
       await page.close();
@@ -326,6 +326,48 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
         assert.equal(await page.locator('#bubble').textContent(), long, `${style}: the whole line is in the bubble`);
         await page.screenshot({ path: path.join(previews, `pet-${style}-pseudo.png`) });
       }
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+
+    // ======== pet page in every real language: each dialogue line, the quota text and the quota bars stay inside the window ========
+    for (const loc of LOCALES) {
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 } });
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      await page.addInitScript(() => { window.chrome = { webview: { postMessage() {} } }; });
+      await page.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      await page.evaluate(([info, loc]) => { init({ characters: { claude: info } }); setCharacter('claude', true); setLanguage(loc); }, [info, loc]);
+      await page.waitForTimeout(400);
+      const table = I18n.load(loc);
+      const lt = info.lineTables[loc];
+      const sayings = [...new Set([lt.greeting, table['pet.wake'], table['pet.greetingFallback'].replace('{name}', 'claudia'), table['pet.updateAvailable'].replace('{version}', '1.2.3'), ...Object.values(lt.lines).flat(), ...Object.values(lt.clipLines).flat(), ...Object.entries(table).filter(([k]) => k.startsWith('pet.localLines.')).flatMap(([, v]) => v)])];
+      const measure = () => page.evaluate(() => {
+        const r = id => { const b = $(id).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom } };
+        const outside = [...$('quota').querySelectorAll('*'), $('quota'), $('caption'), $('bubble')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && (b.left < -1 || b.right > innerWidth + 1 || b.top < -1)).map(b => `${Math.round(b.left)}..${Math.round(b.right)} top ${Math.round(b.top)}`);
+        return { outside, w: innerWidth, bubble: r('bubble'), caption: $('caption').scrollWidth > $('caption').clientWidth + 1, foot: $('foot').offsetHeight, k: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1 };
+      });
+      let tallest = { h: 0, text: '' };
+      for (const text of sayings) {
+        await page.evaluate(text => say(text), text);
+        const box = await measure();
+        assert.deepEqual(box.outside, [], `${loc}: "${text}" keeps bubble, name and quota inside the window`);
+        const h = box.bubble.bottom - box.bubble.top;
+        if (h > tallest.h) tallest = { h, text };
+      }
+      for (const style of ['text', 'bars']) {
+        await page.evaluate(([style, text]) => {
+          const now = Date.now() / 1000;
+          setQuotaStyle(style); setQuota('claude', { low: false, bars: [{ kind: 'five_hour', left: .4, reset: now + 3600 }, { kind: 'seven_day', left: .06, reset: now + 86400 * 2 }] }, now - 3600 * 3); say(text);
+        }, [style, tallest.text]);
+        const box = await measure();
+        assert.deepEqual(box.outside, [], `${loc} ${style}: bubble, name and quota stay inside the window`);
+        assert.equal(box.caption, false, `${loc} ${style}: the name is not cut off`);
+        assert.ok(box.foot <= 62 * Math.max(1, box.k) + 0.5 || style === 'text', `${loc} ${style}: the quota fits the footer (${box.foot}px)`);
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: path.join(previews, loc, `pet-${style}.png`) });
+      }
+      console.log(`pet page ${loc}: ${sayings.length} sayings fit; tallest bubble ${Math.round(tallest.h)}px: "${tallest.text}"`);
       assert.deepEqual(errors, []);
       await page.close();
     }

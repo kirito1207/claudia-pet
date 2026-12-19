@@ -1,378 +1,377 @@
 {
-  "_todo": true,
-  "greeting": "我在这儿～",
+  "greeting": "I'm right here~",
   "lines": {
     "idle": [
-      "在呢",
-      "有什么要做的吗？",
+      "I'm here",
+      "Anything I can do?",
       "……",
-      "今天也加油"
+      "Let's do our best today too"
     ],
     "listening": [
-      "听到啦！",
-      "嗯嗯，你说",
-      "收到～"
+      "Heard you!",
+      "Mm-hm, go on",
+      "Got it~"
     ],
     "thinking": [
-      "让我想想…",
-      "嗯……这个有意思",
-      "在理思路",
-      "稍等，我想清楚"
+      "Let me think…",
+      "Hmm… that's interesting",
+      "Sorting my thoughts",
+      "One sec, let me get it straight"
     ],
     "reading": [
-      "翻书中…",
-      "我看看这里写了什么",
-      "读读看"
+      "Turning pages…",
+      "Let me see what's written here",
+      "Let's read it"
     ],
     "writing": [
-      "在写了在写了",
-      "动笔中…",
-      "改一下这里"
+      "Writing, writing!",
+      "Pen's moving…",
+      "Tweaking this bit"
     ],
     "running": [
-      "跑个命令",
-      "敲键盘中…",
-      "执行！"
+      "Running a command",
+      "Typing away…",
+      "Execute!"
     ],
     "searching": [
-      "上网查查",
-      "找资料中…",
-      "搜一下"
+      "Looking it up",
+      "Hunting for sources…",
+      "Quick search"
     ],
     "delegating": [
-      "叫个帮手",
-      "这个交给分身",
-      "派活中～"
+      "Calling a helper",
+      "Passing this to my clone",
+      "Handing out work~"
     ],
     "happy": [
-      "搞定啦～",
-      "完成！",
-      "好耶",
-      "做完了，你看看"
+      "All done~",
+      "Finished!",
+      "Yay",
+      "Done, take a look"
     ],
     "proud": [
-      "大活干完了！",
-      "这么多步，全部搞定～"
+      "Big job done!",
+      "So many steps, all finished~"
     ],
     "oops": [
-      "诶？出错了…",
-      "呜，没成功",
-      "我再试试"
+      "Eh? An error…",
+      "Aw, it didn't work",
+      "Let me try again"
     ],
     "surprised": [
-      "诶？！",
-      "吓我一跳",
-      "怎么了怎么了"
+      "Eh?!",
+      "You startled me",
+      "What happened, what happened?"
     ],
     "pout": [
-      "哼，戳什么戳……",
-      "才、才没有很开心呢！",
-      "……哼，不理你了。"
+      "Hmph, why poke me……",
+      "I-I'm not happy at all!",
+      "……Hmph, I'm ignoring you."
     ],
     "pat": [
-      "嘿嘿…",
-      "再摸一下也行",
-      "（蹭蹭）",
-      "唔…好舒服"
+      "Hehe…",
+      "One more pat is fine",
+      "(nuzzle)",
+      "Mm… that feels nice"
     ],
     "sleeping": [
       "zZz",
-      "……呼……",
-      "zZ（梦到在写代码）"
+      "……zzz……",
+      "zZ (dreaming of writing code)"
     ],
     "tired": [
-      "有点累了…",
-      "呼……歇口气。"
+      "A little tired…",
+      "Phew……catching my breath."
     ],
     "tiredLow": [
-      "额度快见底了…",
-      "省着点用哦"
+      "Quota's almost out…",
+      "Use it sparingly, okay"
     ],
     "hum": [
-      "♪～",
-      "哼哼～",
-      "♫ 今天天气不错"
+      "♪~",
+      "Hmm hmm~",
+      "♫ Nice weather today"
     ],
     "stretch": [
-      "伸个懒腰～",
-      "嗯——"
+      "Stretching~",
+      "Mmm——"
     ],
     "yawn": [
-      "哈啊……",
-      "有点困了"
+      "Haaa……",
+      "A bit sleepy"
     ],
     "drawing": [
-      "画一张～",
-      "构图中……",
-      "上色上色"
+      "Drawing one~",
+      "Composing……",
+      "Coloring, coloring"
     ],
     "compact": [
-      "东西太多了……压一压",
-      "（坐在箱子上）合、合上了！"
+      "Too much stuff…… squish it down",
+      "(sitting on the box) C-closed it!"
     ],
     "sorry": [
       "You're absolutely right!",
-      "你说得完全正确！我这就改。",
-      "……是我搞错了，抱歉。"
+      "You're so right! Fixing it now.",
+      "……My mistake, sorry."
     ],
     "clawd": [
-      "（抱紧 Clawd）",
-      "Clawd 也在陪我～",
-      "嘿嘿，软软的"
+      "(hugging Clawd tight)",
+      "Clawd's keeping me company~",
+      "Hehe, so squishy"
     ],
     "asking": [
-      "这个要你来决定～",
-      "等你回复哦",
-      "能帮我选一下吗？"
+      "This one's your call~",
+      "Waiting for your reply",
+      "Could you choose for me?"
     ],
     "greet_morning": [
-      "早上好～我先刷个牙",
-      "早呀，今天也一起吧"
+      "Good morning~ brushing my teeth first",
+      "Morning! Let's go together again today"
     ],
     "greet_noon": [
-      "中午啦，我也去吃点东西",
-      "午饭真香～"
+      "It's noon, I'll grab a bite too",
+      "Lunch smells so good~"
     ],
     "greet_afternoon": [
-      "下午茶时间～",
-      "下午的阳光好舒服"
+      "Tea time~",
+      "The afternoon sun feels so nice"
     ],
     "greet_evening": [
-      "晚上好，今天辛苦啦",
-      "晚上好，我在吃晚饭～"
+      "Good evening, thanks for your hard work",
+      "Good evening, I'm having dinner~"
     ],
     "greet_night": [
-      "夜里好安静呀",
-      "这么晚了，我陪着你"
+      "The night is so quiet",
+      "It's so late, I'll keep you company"
     ],
     "fest_halloween": [
-      "万圣节快乐～南瓜灯是我自己刻的",
-      "不给糖的话……那我给你讲个故事吧"
+      "Happy Halloween~ I carved the pumpkin lantern myself",
+      "No candy? ……Then I'll tell you a story"
     ],
     "fest_christmas": [
-      "圣诞快乐。这本书送给你",
-      "圣诞快乐～今天也一起吧"
+      "Merry Christmas. This book is for you",
+      "Merry Christmas~ let's spend today together"
     ],
     "fest_newyear": [
-      "新年快乐！今年也请多关照",
-      "新的一年，一起写下新的一页吧"
+      "Happy New Year! Please look after me again",
+      "A new year, let's write a new page together"
     ],
     "fest_spring": [
-      "新年好！给你拜年啦",
-      "过年好～灯笼好红呀"
+      "Happy Lunar New Year! Best wishes to you",
+      "Lunar New Year~ the lanterns are so red"
     ],
     "fest_lantern": [
-      "元宵节快乐，灯好漂亮呀",
-      "元宵快乐～兔子灯送你"
+      "Happy Lantern Festival, the lanterns are so pretty",
+      "Happy Lantern Festival~ a rabbit lantern for you"
     ],
     "fest_dragonboat": [
-      "端午安康～粽子是甜的",
-      "端午安康，粽子分你一个"
+      "Happy Dragon Boat Festival~ the zongzi is sweet",
+      "Happy Dragon Boat Festival, have a zongzi"
     ],
     "fest_midautumn": [
-      "中秋快乐，今晚的月亮好圆",
-      "中秋快乐～一起赏月吧"
+      "Happy Mid-Autumn, the moon is so round tonight",
+      "Happy Mid-Autumn~ let's watch the moon together"
     ],
     "bye": [
-      "那我先下班啦～",
-      "回头见～"
+      "I'm clocking out then~",
+      "See you later~"
     ],
     "busy": [
-      "两边都在看，稍等我一下～",
-      "一本一本来……",
-      "左边这本，右边那本…"
+      "Watching both sides, give me a moment~",
+      "One book at a time……",
+      "This one on the left, that one on the right…"
     ],
     "swamped": [
-      "书、书要掉了……",
-      "等等，我一个一个来！",
-      "好多事情一起来了…"
+      "The b-books are falling……",
+      "Wait, one at a time!",
+      "So many things all at once…"
     ],
     "annoyed": [
-      "……可以不要晃了吗？",
-      "嗯，我在看书呢。（微笑）"
+      "……Could you stop shaking me?",
+      "Mm, I'm reading. (smiles)"
     ],
     "puffed": [
-      "再晃书就要掉了！",
-      "哼，晃了这么久……"
+      "Shake me more and the book will fall!",
+      "Hmph, shaking me for so long……"
     ],
     "redhot": [
-      "你、你再晃一下试试！",
-      "我要拿书敲你了！"
+      "T-try shaking me once more!",
+      "I'll bonk you with this book!"
     ],
     "sulk": [
       "……",
-      "我在看书，没空理你。"
+      "I'm reading, no time for you."
     ],
     "dizzy": [
-      "别、别晃了……书要掉了……",
-      "头好晕……"
+      "S-stop shaking…… the book's falling……",
+      "My head's spinning……"
     ],
     "bonk": [
-      "呜…撞到头了",
-      "好痛好痛…",
-      "（捂头）",
-      "下次轻一点嘛"
+      "Ow… bumped my head",
+      "Ouch ouch…",
+      "(holds head)",
+      "Be gentler next time"
     ],
     "stagger": [
-      "晕、晕了…",
-      "地板在转…",
-      "站、站不稳…"
+      "D-dizzy…",
+      "The floor is spinning…",
+      "C-can't stand up…"
     ],
     "fallen": [
-      "哎哟…",
-      "摔、摔了一跤…",
-      "呜，好痛…"
+      "Oof…",
+      "I f-fell down…",
+      "Ow, that hurts…"
     ],
     "faceplant": [
-      "……（脸朝下）",
-      "唔……",
-      "地板好凉…"
+      "……(face down)",
+      "Mmm……",
+      "The floor's so cold…"
     ],
     "getup": [
-      "嘿咻…",
-      "没事没事…",
-      "书没摔坏吧…",
-      "我、我还好"
+      "Hup…",
+      "I'm fine, I'm fine…",
+      "Hope the book isn't damaged…",
+      "I-I'm okay"
     ],
     "bonkAngry": [
-      "都怪你！",
-      "撞到头了啦！",
-      "哼…好痛"
+      "It's your fault!",
+      "I bumped my head!",
+      "Hmph… it hurts"
     ],
     "staggerAngry": [
-      "晕、晕了…都是你晃的",
-      "你还扔我…"
+      "D-dizzy… you shook me",
+      "You even threw me…"
     ],
     "fallenAngry": [
-      "都怪你！",
-      "摔疼了啦！",
-      "哼！"
+      "It's your fault!",
+      "That hurt!",
+      "Hmph!"
     ],
     "faceplantAngry": [
-      "……哼",
-      "唔……都怪你"
+      "……Hmph",
+      "Mm…… your fault"
     ],
     "tumbleAsk": [
-      "好痛…",
-      "好痛…快回答我呀"
+      "Ow…",
+      "Ow… answer me, please"
     ],
     "coaxed": [
-      "……摸头也没用。",
-      "……再摸一下。"
+      "……Head pats won't work.",
+      "……One more pat."
     ],
     "forgiven": [
-      "……这次就原谅你。",
-      "下次不许这样了哦。"
+      "……I'll forgive you this time.",
+      "Don't do that again, okay?"
     ],
     "shakeWork": [
-      "等、等等……刚写到一半，行号全乱了！",
-      "别晃啦，我在干活呢！",
-      "书页翻乱了……刚才看到哪了？"
+      "W-wait… mid-write, and the line numbers are a mess!",
+      "Stop shaking, I'm working!",
+      "The pages got mixed up…… where was I?"
     ],
     "shakeAsk": [
-      "别晃啦，快回答我呀！",
-      "晃我也没用，要你来选～"
+      "Stop shaking, answer me!",
+      "Shaking won't help, it's your choice~"
     ],
     "shakeMulti": [
-      "我已经够乱了！",
-      "书、书全混在一起了！"
+      "I'm messy enough already!",
+      "The b-books are all mixed up!"
     ],
     "workAnnoyed": [
-      "写完了……刚才晃我干嘛呀。",
-      "活干完了，现在来说说你晃我的事。"
+      "Done writing…… why shake me earlier?",
+      "Work's done, now let's talk about the shaking."
     ],
     "workPuffed": [
-      "我在认真写东西，你一直晃！",
-      "一边干活一边被晃，书都拿不稳了！"
+      "I'm writing carefully and you keep shaking me!",
+      "Shaken while working, I can't hold the book!"
     ],
     "workRedhot": [
-      "我干活的时候你晃了一路！！",
-      "写完了！但我很生气！！"
+      "You shook me the whole time I worked!!",
+      "Finished writing! But I'm furious!!"
     ],
     "look": [
-      "嗯？谁在那边？",
-      "……没人啊。"
+      "Hm? Who's over there?",
+      "……Nobody."
     ],
     "detective": [
-      "线索在哪儿呢……",
-      "找到了！"
+      "Where are the clues……",
+      "Found it!"
     ],
     "tap": [
-      "嗒、嗒、嗒……",
-      "好闲哦～"
+      "Tap, tap, tap……",
+      "So bored~"
     ],
     "cube": [
-      "还差一面……",
-      "这个魔方好难拧！"
+      "One face left……",
+      "This cube is so hard to twist!"
     ],
     "bubbles": [
-      "呼——",
-      "泡泡飞走啦～"
+      "Fwoo——",
+      "The bubbles floated away~"
     ],
     "bookspirit": [
-      "出来透透气吧～",
-      "书里的小家伙醒了。"
+      "Come out and get some air~",
+      "The little one in the book woke up."
     ],
     "flower": [
-      "看，变出来了！",
-      "送你一朵～"
+      "Look, ta-da!",
+      "A flower for you~"
     ],
     "dove": [
-      "当当～",
-      "鸽子先生，请～"
+      "Ta-da~",
+      "Mr. Dove, if you please~"
     ],
     "token": [
-      "Token 真好吃～",
-      "再来一口……就一口。"
+      "Tokens are so tasty~",
+      "One more bite…… just one."
     ],
     "snack": [
-      "（偷偷）……",
-      "就吃一口，没人看见吧～"
+      "(sneaking)……",
+      "Just one bite, nobody's watching, right~"
     ],
     "snack_caught": [
-      "诶？！我、我什么都没吃！",
-      "没有蛋糕，你看错了～"
+      "Eh?! I-I didn't eat anything!",
+      "There's no cake, you're imagining it~"
     ],
     "gamer": [
-      "怎么又输了！！",
-      "这关绝对有问题！"
+      "How did I lose again!!",
+      "This level is definitely broken!"
     ],
     "quota_full": [
-      "额度满满的，放心用～"
+      "Quota's full, use it freely~"
     ],
     "quota_jingle": [
-      "钱袋还挺沉的～"
+      "The purse is nice and heavy~"
     ],
     "quota_count": [
-      "额度用掉一大半了……省着点。"
+      "Over half the quota is gone…… go easy."
     ],
     "quota_empty": [
-      "钱袋快空了……"
+      "The purse is almost empty……"
     ],
     "quota_broke": [
-      "一分都不剩了……等重置吧。"
+      "Not a cent left…… wait for the reset."
     ]
   },
   "clipLines": {
     "点击回应-元气挥手": [
-      "嗨～在这儿呢！",
-      "找我吗？",
-      "嘿～"
+      "Hi~ right here!",
+      "Looking for me?",
+      "Hey~"
     ],
     "点击回应-害羞惊讶": [
-      "诶、诶？！",
-      "突、突然戳我干嘛…",
-      "吓我一跳…"
+      "E-eh?!",
+      "Wh-why poke me so suddenly…",
+      "You startled me…"
     ],
     "点击回应-开心跃动": [
-      "耶～！",
-      "今天心情超好！",
-      "嘿嘿，开心！"
+      "Yay~!",
+      "I'm in a great mood today!",
+      "Hehe, so happy!"
     ],
     "点击回应-挠痒咯咯笑": [
-      "哈哈哈好痒！",
-      "别、别挠啦～",
-      "咯咯…停、停一下！"
+      "Hahaha, that tickles!",
+      "D-don't tickle~",
+      "Giggle… s-stop a sec!"
     ]
   }
 }
