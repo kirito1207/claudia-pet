@@ -114,33 +114,17 @@ function manifest() {
       Math.random = rand; quota[charId] = saved
       return r }), ['idle', true, true, false, 'hum', false, 'hum,tired'], 'tired is an idle action: one in three when 5h or weekly quota is at or below 15%, an ordinary pick otherwise, and never a resting pose')
     assert.equal(await page.evaluate(() => transientMs('tired') >= 6000 && anim('tired').frames), 100, 'tired plays its 100 frames (15 fps) once')
+    // 派活（2026-12-19 用户定）：主角不再播派活原片（两个固定小人），setPose / show / 菜单点播的 delegating 一律换成忙碌
     await page.evaluate(() => setPose('delegating', true))
-    await page.waitForFunction(() => pose === 'delegating' && sheet?.img && sheet.to === 187)
-    assert.deepEqual(await page.evaluate(() => {
-      const frames = [sheet.frame, sheet.fps]
-      sheet.frame = 186
-      sheetStep(sheet); frames.push(sheet.frame)
-      sheetStep(sheet); frames.push(sheet.frame)
-      sheet.frame = 100
-      show('thinking', true); frames.push(sheet.frame, sheet.to, sheet.cycle, sheet.fps)
-      cancelExit()
-      return frames
-    }), [0, 24, 187, 58, 179, 239, null, 24], 'delegating (24 fps, 240 frames since 2026-11-26) must summon the helpers, loop 58-187, and on leaving jump to the closest frame near the loop end (exit.jump) and play the close to 239')
+    await page.waitForFunction(() => pose === 'busy' && sheet?.img && sheet.to === 81)
     assert.deepEqual(await page.evaluate(() => {
       cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('idle', true); holdUntil = 0; shownAt = 0
-      show('delegating', true)
-      const r = [pose, holdUntil - Date.now() > 7000]
-      show('thinking', true); r.push(pose, !!exiting)
-      show('asking', true); r.push(!!exiting && exiting.pose === 'delegating')
-      cancelExit(); clearTimeout(pending); holdUntil = 0
+      const r = []
+      show('delegating', true); r.push(pose, decodeURIComponent(sheet.url).includes('忙碌-左右看'), holdUntil <= Date.now())
+      setPose('idle', true); showNow('delegating'); r.push(pose, playThrough('delegating'), decodeURIComponent(sheet.url).includes('派活'))
+      cancelExit(); clearTimeout(pending); holdUntil = 0; menuThrough = null
       return r
-    }), ['delegating', true, 'delegating', false, true], 'delegating from Claude holds through its first loop (other states wait), but asking cuts in at once through the closing segment')
-    assert.deepEqual(await page.evaluate(() => {
-      showNow('delegating')
-      const r = [playThrough('delegating'), sheet.cycle, sheet.to, menuThrough, holdUntil]
-      show('thinking', true); r.push(pose, !!exiting)
-      return r
-    }), [true, null, 239, 'delegating', 0, 'thinking', false], 'delegating from the menu plays the whole clip once, and a Claude state meanwhile switches straight over without the close')
+    }), ['busy', true, true, 'busy', false, false], 'delegating from Claude or the menu plays the busy clip (no hold, no playThrough), never the 派活 clip')
     await page.evaluate(() => setPose('asking', true))
     await page.waitForFunction(() => pose === 'asking' && sheet?.img && sheet.to === 59)
     assert.deepEqual(await page.evaluate(() => {

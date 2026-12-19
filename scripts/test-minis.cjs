@@ -330,7 +330,7 @@ function manifest() {
       await page.close()
     }
 
-    // ---- 8. 没有焦点数据：照旧（两个以上在干活 = 四角卡片的多会话；派活播派活） ----
+    // ---- 8. 没有焦点数据：照旧（两个以上在干活 = 四角卡片的多会话）；派活也只播「忙碌」，不播派活原片（没有焦点数据 / 没有 subagents 字段时也一样） ----
     {
       const page = await boot()
       await feed(page, [sess('A', 'reading'), sess('B', 'writing'), sess('C', 'running', 'unknown')])
@@ -338,17 +338,44 @@ function manifest() {
       assert.equal(await page.evaluate(() => [focusView.on, document.querySelectorAll('#cardrow .scard').length, Minis.state().length, !!multi]).then(String), 'false,0,0,true')
       assert.equal(await page.evaluate(() => pose), 'swamped', 'legacy multi mode with three busy sessions plays the swamped clip')
       await page.close()
+      // 记下这一页里每一次 playSheet 要播的片子：先播派活再换成忙碌（用户在桌面上看到的）也会被抓到
+      const recordPlays = p => p.evaluate(() => { window.plays = []; const orig = playSheet; playSheet = (a, ...r) => { window.plays.push((a.urls || []).map(decodeURIComponent).join('|')); return orig(a, ...r) } })
+      const noPaiHuo = async (p, why) => {
+        await sleep(1500)
+        assert.deepEqual(await p.evaluate(() => window.plays.filter(u => u.includes('派活'))), [], `${why}: the 派活 clip must never be played`)
+        assert.equal(await mainClip(p), '忙碌-左右看', `${why}: the main character plays the busy clip`)
+      }
       const single = await boot()
-      await single.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))
-      await waitPose(single, 'delegating')
-      await single.waitForFunction(() => sheet?.url && decodeURIComponent(sheet.url).includes('派活'))
-      assert.equal(await single.evaluate(() => [focusView.on, Minis.state().length].join()), 'false,0', 'without focus data the 派活 clip plays as before')
+      await recordPlays(single)
+      await single.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))   // 没有 subagents 字段、没有 focus 字段
+      await waitPose(single, 'busy')
+      assert.equal(await single.evaluate(() => [focusView.on, Minis.state().length].join()), 'false,0', 'without focus data there are no minis')
+      await noPaiHuo(single, 'delegating without focus and subagents')
       await single.close()
+      // 插件刚开会话时 focus 是 unknown（还没有焦点事件）：同样没有 focus 数据，也没有 subagents 字段
+      const unknown = await boot()
+      await recordPlays(unknown)
+      await feed(unknown, [sess('A', 'delegating', 'unknown')])
+      await unknown.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))   // 外壳照旧从 claude-state.json 交来这一条
+      await waitPose(unknown, 'busy')
+      await noPaiHuo(unknown, 'delegating with unknown focus and no subagents')
+      await unknown.close()
+      // 有焦点数据、subagents 字段晚一步才到：不先播派活
+      const late = await boot()
+      await recordPlays(late)
+      await feed(late, [sess('A', 'delegating', 'focused')])
+      await waitPose(late, 'busy')
+      await sleep(800)
+      await feed(late, [sess('A', 'delegating', 'focused', { subs: [{ id: 'x1', pose: 'reading' }] })])
+      await late.waitForFunction(() => Minis.state().length === 1)
+      await noPaiHuo(late, 'delegating with focus, subagents arriving late')
+      await late.close()
+      assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8').replace(/^﻿/, '')).animations.delegating.hidden, true, 'the 派活 clip is kept but hidden from the action menu')
     }
 
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
-    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, legacy multi without focus data. Screenshots: ${previewDir}`)
+    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, legacy multi without focus data, delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

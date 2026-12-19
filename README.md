@@ -69,7 +69,7 @@ claudia-pet 是一个 Claude 的桌宠，Windows 和 Linux 都能用（Linux 版
 | 看书 | Claude 读文件、搜文件、列目录（名字里含 read、grep、glob、list、view、cat 的工具） |
 | 写东西 | Claude 写入或修改文件（含 write、edit、patch、replace、create 的工具） |
 | 查资料 | Claude 上网（含 web、fetch、browse、search、http 的工具） |
-| 派活 | Claude 派子任务（含 agent、task、subagent、delegate 的工具） |
+| 派活 | Claude 派子任务（含 agent、task、subagent、delegate 的工具）：她演「忙碌」（左右看）；插件报告了窗口焦点时，每个子代理是站在她两侧的小角色，不播固定两个小人的派活动画（该动画文件仍留在 `anim/`，不会被播放） |
 | 敲命令 | 运行命令，以及不属于上面几类的其他工具 |
 | 有事问你 | Claude 提问让你选择、请求授权，或 MCP 要你填写内容 |
 | 整理记忆 | 压缩上下文（手动 `/compact` 或自动压缩） |

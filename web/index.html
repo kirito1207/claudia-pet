@@ -1415,10 +1415,11 @@ const FOCUS_DEBOUNCE = 500
 const FOCUS_CARDS = 4
 const FOCUS_BUSY_FROM = new Set(['idle', 'listening', 'thinking', 'reading', 'writing', 'searching', 'running', 'delegating'])   // 有子代理在跑时主角改播「忙碌」的姿态
 const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), minis: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
-// 主角在焦点模式下的姿态：派活（动画里自带两个小布偶）和有子代理小角色时都改播「忙碌」；没有忙碌动画就照旧
+// 主角的姿态：派活（原片里自带两个固定的小布偶）永远改播「忙碌」，不看有没有焦点数据、有没有子代理（子代理的数据晚一步到，不能先播一下派活原片）；
+// 焦点模式下有子代理小角色时，其他工作姿态也改播「忙碌」；没有忙碌动画就照旧
 function focusMainPose(p) {
-  if (!focusView.on || !p) return p
-  if ((p === 'delegating' || (focusView.minis && FOCUS_BUSY_FROM.has(p))) && anim('busy')) return 'busy'
+  if (!p || !anim('busy')) return p
+  if (p === 'delegating' || (focusView.minis && FOCUS_BUSY_FROM.has(p))) return 'busy'
   return p
 }
 // 同一个事件的去重：只看姿态和事件，不看 ts（插件每次焦点变化也会刷新 ts，不能当成新事件重演）
