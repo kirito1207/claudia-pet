@@ -176,7 +176,7 @@ namespace Claudia
             int x, y;
             if (!shownInClaude || changed) { x = c.Right - w - offRight; y = c.Bottom - h - offBottom; }
             else { x = pr.Left; y = pr.Top; }
-            ClampToArea(c, w, h, ref x, ref y);
+            if (KnownBodyMargins() != null) ClampToArea(c, w, h, ref x, ref y);   // 本体范围未知时原样摆，网页报来后下一次再按本体夹
             if (x != pr.Left || y != pr.Top) Native.MoveTo(hwnd, x, y);
             lastClaude = c;
             var wasShown = shownInClaude;
@@ -205,11 +205,17 @@ namespace Claudia
             pidsAt = DateTime.UtcNow;
             claudePids = FollowNative.ClaudeAppPids();
             claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
+            PlaceAtOffsets();
+        }
+
+        /// <summary>按存着的离右下角多远摆进 claudeHwnd 的窗口（找不到就放屏幕外）</summary>
+        void PlaceAtOffsets()
+        {
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top;
             if (!ClaudeRect(out var c)) { Native.MoveTo(hwnd, -10000, -10000); shownInClaude = false; return; }
             int x = c.Right - w - offRight, y = c.Bottom - h - offBottom;
-            ClampToArea(c, w, h, ref x, ref y);
+            if (KnownBodyMargins() != null) ClampToArea(c, w, h, ref x, ref y);   // 存下的位置：本体范围未知时先原样摆，网页报来后由 FollowPlace 夹
             Native.MoveTo(hwnd, x, y);
             lastClaude = c; shownInClaude = true;
             if (!concealed) FollowNative.PlaceAbove(hwnd, claudeHwnd);
@@ -218,7 +224,7 @@ namespace Claudia
         /// <summary>拖完松手：拖出 Claude 窗口就推回来，并记下离右下角多远（下次启动、Claude 窗口挪了都按这个位置）</summary>
         void SaveFollowOffsets()
         {
-            if (!ClaudeRect(out var c)) return;
+            if (KnownBodyMargins() == null || !ClaudeRect(out var c)) return;   // 本体范围未知时不存：这时的位置是启动时原样摆的，不是拖出来的
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top;
             int x = pr.Left, y = pr.Top;

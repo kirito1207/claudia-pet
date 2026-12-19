@@ -758,8 +758,9 @@ class Pet:
         else:
             x, y = self.x, self.y
         self.last_claude = c
-        x0, y0, x1, y1 = self.bounds()
-        x, y = _clamp(x, x0, x1), _clamp(y, y0, y1)
+        if self.known_body_margins():   # 本体范围未知时原样摆，网页报来后下一次再按本体夹
+            x0, y0, x1, y1 = self.bounds()
+            x, y = _clamp(x, x0, x1), _clamp(y, y0, y1)
         if initial:
             self.x, self.y = x, y
         elif not self.walking:
@@ -769,7 +770,7 @@ class Pet:
     def save_follow_offsets(self):
         """拖完松手、走完路、改完大小：推回 Claude 窗口里，记下离右下角多远"""
         c = self.claude_rect()
-        if c is None:
+        if c is None or not self.known_body_margins():   # 本体范围未知时不存：这时的位置是启动时原样摆的，不是拖出来的
             return
         x0, y0, x1, y1 = self.bounds()
         x, y = _clamp(self.x, x0, x1), _clamp(self.y, y0, y1)

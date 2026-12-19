@@ -120,6 +120,77 @@ namespace Claudia
             off.Host.Dispose();
             Console.WriteLine("PASS: desk position survives startup before the body is reported, and an off-screen one is pulled back by the body");
         }
+        sealed class FakeClaude : System.Windows.Forms.Form
+        {
+            protected override bool ShowWithoutActivation => true;
+        }
+        // A saved follow offset is kept while the page has not reported the body yet (margins unknown), and clamped by the body once it has.
+        public static void TestFollowPosition()
+        {
+            const int windowWidth = 931, windowHeight = 611, claudeWidth = 1200, claudeHeight = 800;   // window: 582 x 382 canvas at size 1.6
+            var hits = new object[] { new object[] { 207, 15, 169, 300 } };   // body margins left 331, top 24, right 330 at width 931
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            using (var claude = new FakeClaude
+            {
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0,
+                StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                Bounds = new Rectangle(area.Left + 400, area.Top + 50, claudeWidth, claudeHeight),
+            })
+            {
+                claude.Show();
+                Native.RECT c;
+                var probe = new Pet(null) { claudeHwnd = claude.Handle };
+                if (!probe.ClaudeRect(out c)) throw new Exception("Fake Claude window is not visible");
+                Check(c.Right - c.Left == claudeWidth, "Fake Claude window has the wrong width");
+
+                Pet Create(Dictionary<string, object> follow)
+                {
+                    Store.Settings = new Dictionary<string, object> { ["follow"] = follow };
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.claudeHwnd = claude.Handle;
+                    pet.LoadFollowOffsets();
+                    return pet;
+                }
+                Dictionary<string, object> Saved(int pastLeft) => new Dictionary<string, object> { ["right"] = c.Right - windowWidth - (c.Left - pastLeft), ["bottom"] = 100 };
+                int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
+                int SavedRight() => Convert.ToInt32(((Dictionary<string, object>)Store.Settings["follow"])["right"]);
+                void Report(Pet pet) { pet.hitRects = hits; pet.ready = true; pet.UpdateHitRects(); }
+
+                var keptFollow = Saved(300);   // window 300 px past Claude's left edge, body 31 px inside Claude's left edge
+                var kept = Create(keptFollow);
+                kept.PlaceAtOffsets();
+                Check(Left(kept) == c.Left - 300, "Saved follow offset was clamped by the window edge when placed before the body was known");
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 300, "Periodic follow clamped the window before the body was known");
+                kept.lastClaude = null;
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 300, "Re-placing from the offsets clamped the window before the body was known");
+                kept.SaveFollowOffsets();
+                Check(Left(kept) == c.Left - 300 && ReferenceEquals(Store.Settings["follow"], keptFollow), "Follow offsets were rewritten before the body was known");
+                Report(kept);
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 300, "Body inside Claude was moved once the body was known");
+                kept.SaveFollowOffsets();
+                Check(Left(kept) == c.Left - 300 && SavedRight() == (int)keptFollow["right"], "Valid follow offset changed after the body was known");
+                kept.Host.Dispose();
+
+                var offFollow = Saved(400);   // window 400 px past the left edge, body 69 px outside
+                var off = Create(offFollow);
+                off.PlaceAtOffsets();
+                Check(Left(off) == c.Left - 400, "Off-screen saved offset was clamped before the body was known");
+                off.FollowPlace();
+                Check(Left(off) == c.Left - 400, "Periodic follow clamped an off-screen offset before the body was known");
+                Report(off);
+                off.FollowPlace();
+                Check(Left(off) == c.Left - 331, "Saved offset with the body outside Claude was not pulled back by the body bounds");
+                off.SaveFollowOffsets();
+                Check(SavedRight() == c.Right - windowWidth - (c.Left - 331), "Pulled-back follow offset was not saved once the body was known");
+                off.Host.Dispose();
+            }
+            Console.WriteLine("PASS: follow offset survives startup before the body is reported, and one with the body outside Claude is pulled back by the body");
+        }
         // The right-click action menu is built from the character folder: an animation marked "hidden": true must not be listed, the same entry without it must be.
         public static void TestActionMenu(string id)
         {
@@ -798,7 +869,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
