@@ -23,7 +23,7 @@ assert.equal(TextSize.effectiveText(1, 9, false), 1.4 * 1.6, 'shown text size is
 assert.equal(TextSize.effectiveText(1, 0.1, false), 1.4 * 0.6, 'shown text size is clamped to 60%');
 assert.equal(TextSize.effectiveText(1, 'x', false), 1.4, 'garbage is 100%');
 assert.deepEqual([TextSize.shownText(1.3, 0.8, true), TextSize.shownText(1.3, 0.8, false)], [1.3, 0.8]);
-assert.deepEqual(TextSize.layout(1, 1.4), { k: 1.4, w: 524, h: 441, foot: 87 }, 'the default canvas');
+assert.deepEqual(TextSize.layout(1, 1.4), { k: 1.4, w: 582, h: 441, foot: 87 }, 'the default canvas');
 // 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
 assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
 assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
@@ -354,8 +354,8 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.deepEqual(await textLook(), textToday, 'invalid values fall back to the default');
     await page.evaluate(() => setAppearance({}));
     // setSizes：默认（锁着、显示 100%）按 1.4 倍排版，外壳按它设窗口
-    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1, true)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 524, h: 441, foot: 87 }, '1.4']);
-    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1.2, false)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 524, h: 382 + Math.round(147 * (1.4 * 1.2 - 1)), foot: Math.round(62 * 1.4 * 1.2) }, String(1.4 * 1.2)]);
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1, true)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 582, h: 441, foot: 87 }, '1.4']);
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1.2, false)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 582, h: 382 + Math.round(147 * (1.4 * 1.2 - 1)), foot: Math.round(62 * 1.4 * 1.2) }, String(1.4 * 1.2)]);
     assert.equal(await page.evaluate(() => typeof setTucked), 'undefined');
     assert.deepEqual(errors, []);
     console.log('PASS: settings layout, quota isolation, motion clarity and real browser rAF horizontal fling');

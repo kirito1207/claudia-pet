@@ -25,14 +25,14 @@ namespace Claudia
             Store.Settings = new Dictionary<string, object>(); // Test process only; no user files touched.
 
             // Hit rectangles arrive in canvas pixels and must reach the window in physical pixels (window width / canvas width).
-            var input = new Pet(null) { Host = new DirectHost("test", 524, 382), ready = true };   // 524 x 382 = default canvas (Pet.BaseWidth x Pet.BaseHeight)
+            var input = new Pet(null) { Host = new DirectHost("test", 582, 382), ready = true };   // 582 x 382 = default canvas (Pet.BaseWidth x Pet.BaseHeight)
             input.hitRects = new object[] { new object[] { 10, 15, 50, 30 } };
             input.UpdateHitRects();
             var applied = input.Host.HitRects;
             Check(applied.Count == 1 && applied[0] == new Rectangle(10, 15, 50, 30), "Reported hit rectangle was not applied");
             input.UpdateHitRects();
             Check(ReferenceEquals(input.Host.HitRects, applied), "Unchanged hit geometry was rebuilt");
-            input.Host.Width = 1048;   // twice the 524 canvas
+            input.Host.Width = 1164;   // twice the 582 canvas
             input.UpdateHitRects();
             Check(input.Host.HitRects.Count == 1 && input.Host.HitRects[0] == new Rectangle(20, 30, 100, 60), "Cached hit rectangle was not rescaled");
             input.Host.Dispose();
