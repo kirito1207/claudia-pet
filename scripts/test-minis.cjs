@@ -25,7 +25,7 @@ function manifest() {
   const errors = []
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   const boot = async (opts = {}) => {
-    const page = await browser.newPage({ viewport: { width: 380, height: 374 }, ...opts })
+    const page = await browser.newPage({ viewport: { width: 380, height: 382 }, ...opts })
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: msg => window.messages.push(msg) } } })
     await page.goto(url(path.join(root, 'web/index.html')))
@@ -44,6 +44,25 @@ function manifest() {
   const mainClip = page => page.evaluate(() => (sheet?.url ? decodeURIComponent(sheet.url).split('/').pop().replace(/\.[^.]+$/, '') : null))
   const waitPose = (page, p, timeout = 10000) => page.waitForFunction(p => pose === p, p, { timeout })
   const sess = (sid, pose, focus, extra = {}) => ({ sid, pose, focus, ...extra })
+  // 派活原片（派活-分身帮手.webm，640×360）里她变出的 Q 版小人：量下来约 95 像素高（人物 281、脚底 321，小人脚底约 326）
+  const BAKED_MINI_H = 95
+  // 窗口像素下的几何：小角色的人身（不含透明边）、主角的脚底和头顶区、小卡片、「+N」
+  const geometry = page => page.evaluate(baked => {
+    const c = SHEET, box = el => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom } }
+    const stage = $('stage').getBoundingClientRect(), body = $('body')
+    const mainS = body.offsetHeight * 638 / 640 / c.charH   // 主角每个原片像素画多大（sheet-player 的 S）
+    const bodyL = stage.left + body.offsetLeft, bodyT = stage.top + body.offsetTop
+    return {
+      mainFeet: bodyT + body.offsetHeight,
+      bakedMiniH: baked * mainS,
+      head: { l: bodyL + body.offsetWidth * .25, r: bodyL + body.offsetWidth * .75, t: bodyT, b: bodyT + body.offsetHeight * .35 },
+      minis: [...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(), S = r.width / c.w
+        return { l: r.left + (c.centerX - 119) * S, r: r.left + (c.centerX + 119) * S, t: r.top + (c.feetY - c.charH) * S, b: r.top + c.feetY * S, h: c.charH * S, cx: r.left + c.centerX * S } }),
+      cards: [...document.querySelectorAll('#cardrow .scard')].map(box),
+      more: box($('minimore')), vw: innerWidth,
+    }
+  }, BAKED_MINI_H)
+  const overlap = (a, b) => !(a.r <= b.l || a.l >= b.r || a.b <= b.t || a.t >= b.b)
 
   try {
     // ---- 1. 防抖：点到 0.3 秒就切走的不算，停够 0.6 秒的才算；全部失焦保留上一个 ----
@@ -123,15 +142,23 @@ function manifest() {
       await sleep(700)
       const t1 = await page.evaluate(() => [...document.querySelectorAll('.mini video')].map(v => v.currentTime))
       assert.ok(t1.every((t, i) => t !== t0[i]), `every mini video must advance (${t0} -> ${t1})`)
-      // 小角色的人身（不含透明边）都在窗口里、不压主角
-      const rects = await page.evaluate(() => {
-        const S = .32, c = SHEET
-        const body = $('body').getBoundingClientRect()
-        return { minis: [...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect()
-          return { left: r.left + (c.centerX - 119) * S, right: r.left + (c.centerX + 119) * S, top: r.top + 40 * S, bottom: r.top + c.feetY * S } }),
-          vw: innerWidth, body: { left: body.left, right: body.right } }
-      })
-      for (const r of rects.minis) assert.ok(r.left >= 0 && r.right <= rects.vw && r.top >= 0, `mini inside the window: ${JSON.stringify(r)}`)
+      // 小角色：脚底都在主角脚底那条线上、一样大（和派活原片里的小人一样高）、每侧一排等间距、都在窗口里、「+N」不压小角色
+      await sleep(1500)   // 淡入完、不再有位移
+      const g = await geometry(page)
+      for (const n of g.minis) {
+        assert.ok(Math.abs(n.b - g.mainFeet) <= 1, `mini feet ${n.b} must sit on the main character's feet line ${g.mainFeet}`)
+        assert.ok(Math.abs(n.h - g.bakedMiniH) <= 2, `mini height ${n.h} must match the baked mini of the 派活 clip (${g.bakedMiniH})`)
+        assert.ok(n.l >= 0 && n.r <= g.vw && n.t >= 0, `mini inside the window: ${JSON.stringify(n)}`)
+        assert.ok(!overlap(n, g.head), 'mini must not cover the main character head')
+      }
+      const side = f => g.minis.map(n => n.cx).filter(f).sort((p, q) => p - q)
+      const mid = g.vw / 2, left = side(x => x < mid), right = side(x => x > mid)
+      assert.equal(left.length + right.length, 6)
+      for (const xs of [left, right]) {
+        assert.equal(xs.length, 3)
+        assert.ok(Math.abs((xs[1] - xs[0]) - (xs[2] - xs[1])) <= 1, `even spacing within a side: ${xs}`)
+      }
+      for (const n of g.minis) assert.ok(!overlap(g.more, n), `"+N" must not overlap a mini: ${JSON.stringify(g.more)} vs ${JSON.stringify(n)}`)
       await page.screenshot({ path: path.join(previewDir, 'minis-7.png') })
       // 第 7 个等有位置再补上：一个 done 播完走了，+1 变成小角色
       await feed(page, [sess('A', 'thinking', 'focused', { subs: subs.map((s, i) => i === 0 ? { ...s, done: true } : s) })])
@@ -174,21 +201,17 @@ function manifest() {
       assert.equal(await page.evaluate(() => $('cardmore').textContent), '')
       assert.ok(await page.evaluate(() => document.querySelector('#cardrow .scard[data-sid=E]').classList.contains('ask')))
       await sleep(1500)   // 卡片和小角色都画好了
-      const geo = await page.evaluate(() => {
-        const S = .32, c = SHEET, body = $('body').getBoundingClientRect()
-        const cards = [...document.querySelectorAll('#cardrow .scard')].map(el => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom } })
-        const minis = [...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect()
-          return { l: r.left + (c.centerX - 119) * S, r: r.left + (c.centerX + 119) * S, t: r.top + 40 * S, b: r.top + c.feetY * S } })
-        const bubble = $('bubble').getBoundingClientRect()
-        return { cards, minis, bodyTop: body.top, bodyMid: (body.left + body.right) / 2, bubble: { b: bubble.bottom, hidden: $('bubble').classList.contains('hide') } }
-      })
+      const geo = await geometry(page)
+      const bodyMid = geo.vw / 2
+      assert.equal(geo.minis.length, 4)
       for (const k of geo.cards) {
-        assert.ok(k.b <= geo.bodyTop + 1, `card above the head (card bottom ${k.b}, head top ${geo.bodyTop})`)
+        assert.ok(k.b <= geo.head.t - 4, `card above the head with a gap (card bottom ${k.b}, head top ${geo.head.t})`)
         assert.ok(k.t >= 0, 'card inside the window')
-        for (const n of geo.minis) assert.ok(k.r <= n.l || k.l >= n.r || k.b <= n.t || k.t >= n.b, `card ${JSON.stringify(k)} overlaps mini ${JSON.stringify(n)}`)
+        assert.ok(!overlap(k, geo.head), 'card must not overlap the main character head')
+        for (const n of geo.minis) assert.ok(!overlap(k, n), `card ${JSON.stringify(k)} overlaps mini ${JSON.stringify(n)}`)
       }
       const mid = (Math.min(...geo.cards.map(k => k.l)) + Math.max(...geo.cards.map(k => k.r))) / 2
-      assert.ok(Math.abs(mid - geo.bodyMid) < 6, `card row centred above the head (${mid} vs ${geo.bodyMid})`)
+      assert.ok(Math.abs(mid - bodyMid) < 6, `card row centred above the head (${mid} vs ${bodyMid})`)
       await page.screenshot({ path: path.join(previewDir, 'focused-4minis-2cards.png') })
       // 6 个别的会话在干活：4 张 +「+N」；切换焦点：卡片、小角色、主角一起换
       await feed(page, [sess('A', 'thinking', 'focused'), ...['B', 'C', 'D', 'E', 'F', 'G'].map(s => sess(s, 'running', 'blurred'))])

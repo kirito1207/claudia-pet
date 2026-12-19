@@ -1,19 +1,18 @@
-// 子代理小角色：焦点会话的 subagents 每条画一个缩小的她，站在主角左右两侧（左右各最多 3 个，共 6 个，多的显示「+N」）。
+// 子代理小角色：焦点会话的 subagents 每条画一个缩小的她，站在主角左右两侧同一条地平线上（左右各一排最多 3 个，共 6 个，多的在右排末尾上方显示「+N」）。
 // 每个小角色自己一个 <video>（不占 sheet-player 那个单例），播它那条记录的姿态动画；工具之间是 thinking，
 // done: true 的先播一遍 happy 再淡出、让出位置。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
 // 依赖 index.html / sheet-player.js 里的 anim、loadVideo、SHEET、pageHidden。
 const Minis = (() => {
-  const SCALE = .32, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
-  const STAGE_CX = 125, FEET_Y = 232   // 舞台（250×241）里主角的中线和脚底
-  const ROWS = [[104, 0], [124, 64], [104, 128]]   // 每一列从下往上：[离中线多远, 脚底抬高多少]，中间一个再往外一点，错开不叠
+  // 大小和派活原片（派活-分身帮手）里她变出的两个 Q 版小人一样：原片 640×360 里小人约 95 像素高（人物 281），
+  // 舞台里主角每个原片像素画 180.75 × 638/640 ÷ 281 = .6412（sheet-player 的 S），所以小角色 = 95 × .6412 ÷ 281
+  const SCALE = .2168, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
+  const STAGE_CX = 125, FEET_Y = 231.6   // 舞台（250×241）里主角的中线和脚底（#body 的底边 = 241 × (.211 + .75)）
+  const FIRST_DX = 100, PITCH = 31       // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上
   const minis = new Map(), retired = new Set()
   let tickTimer = 0, extra = 0
 
   const layer = () => $('minis')
-  function slotPos(i) {
-    const [dx, up] = ROWS[i >> 1]
-    return { x: STAGE_CX + (i % 2 ? dx : -dx), y: FEET_Y - up }
-  }
+  const slotX = i => STAGE_CX + (i % 2 ? 1 : -1) * (FIRST_DX + (i >> 1) * PITCH)
   function freeSlot() {
     const used = new Set([...minis.values()].map(m => m.slot))
     for (let i = 0; i < MAX; i++) if (!used.has(i)) return i
@@ -23,10 +22,10 @@ const Minis = (() => {
   function create(id) {
     const slot = freeSlot()
     const el = document.createElement('div')
-    const { x, y } = slotPos(slot)
+    const x = slotX(slot)
     el.className = 'mini'; el.dataset.id = id
     el.style.width = SHEET.w * SCALE + 'px'; el.style.height = SHEET.h * SCALE + 'px'
-    el.style.left = x - SHEET.centerX * SCALE + 'px'; el.style.top = y - SHEET.feetY * SCALE + 'px'
+    el.style.left = x - SHEET.centerX * SCALE + 'px'; el.style.top = FEET_Y - SHEET.feetY * SCALE + 'px'
     layer().appendChild(el)
     requestAnimationFrame(() => el.classList.add('on'))
     const m = { id, el, slot, pose: null, want: null, done: false, shownAt: 0, timer: 0, leaveTimer: 0, layers: [], leaving: false }
@@ -120,6 +119,7 @@ const Minis = (() => {
     }
     extra = list.filter(s => !retired.has(s.id) && !minis.has(s.id)).length
     const more = $('minimore')
+    more.style.left = slotX(MAX - 1) + 'px'; more.style.top = FEET_Y - SHEET.charH * SCALE - 22 + 'px'   // 右排最外一个的头顶上方
     more.textContent = extra > 0 ? `+${extra}` : ''
     more.classList.toggle('on', extra > 0)
   }
