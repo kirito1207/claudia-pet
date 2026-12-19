@@ -44,7 +44,7 @@ namespace Claudia
         readonly Dictionary<string, string> stamps = new Dictionary<string, string>();
         Forms.NotifyIcon tray;
         SettingsWindow settings;
-        const double BaseWidth = 380, BaseHeight = 362;   // 380：派活里左边的小人跑到最远时 330 还会被切掉（2026-11-26）；之前 260 → 330 是为了派活的小布偶（2026-11-24）
+        const double BaseWidth = 380, BaseHeight = 382;   // 高 382：头顶多留 20 给小卡片排在气泡和头之间（web/text-size.js 的 BASE 同值）。宽 380：派活里左边的小人跑到最远时 330 还会被切掉（2026-11-26）；人物两边各站三个小角色，最外一个的人身最远一帧离中线 176，再各留 3 像素也放得下（排法见 web/minis.js 的 FIRST_DX、PITCH）
         // 文字大小：网页按「人物大小、文字大小」算出的画布（网页 CSS 尺寸），窗口 = 画布 × 人物大小（app/web/text-size.js）
         double pageW = BaseWidth, pageH = BaseHeight;
         double pageFoot = 62;      // 画布底栏高（网页像素）
