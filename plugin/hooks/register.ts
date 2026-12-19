@@ -5,6 +5,10 @@ import type { EngineInterface, Register } from 'claude-code'
 //   claude-state.json     现在在干什么（听你说、思考、读文件、跑命令、完成、出错、等你回答……）
 //   claude-session-*.json  每个会话独立写自己的状态
 //   claude-quota.json     5 小时 / 每周额度（session.measure 推来的）
+// claude-state.json 和 claude-session-*.json 另带两个字段：
+//   focus      {state: focused|blurred|unknown, ts}   这个会话的窗口 / 标签页有没有焦点（引擎的 focus 状态），ts 是最后一次变化（秒）
+//   subagents  [{id, pose, ts, done}]                 子代理各自的动作（最多 20 个）：工具开始 = 对应动作，工具返回 = thinking，结束 = happy 且 done
+//                                                     done 的 5 秒后撤掉，2 分钟没动静的也撤掉
 // 会话开始、你发消息时顺便看一眼桌宠在不在，不在就叫她出来（交给 claudia-pet.exe --ensure，见 app/src/Ensure.cs）。
 // 只写本机的状态文件，不改 Claude 的行为，出错也不影响会话。改自 CrossPet 的 Claude Code mod（MIT）。
 
@@ -28,6 +32,9 @@ async function write($: EngineInterface, file: string, data: unknown): Promise<v
 }
 
 type State = { pose: string; event: string; tool: string; ts: number; after?: string; afterTs?: number }
+type Focus = { state: 'focused' | 'blurred' | 'unknown'; ts: number }
+type SubagentEntry = { id: string; pose: string; ts: number; done: boolean }
+type View = { focus: Focus; subagents: SubagentEntry[] }   // 每次写状态文件都带上的两个字段
 // 心跳：设置页显示「上次收到消息」（只分到「刚刚 / 几分钟前」）。原来每次写状态都先等它写完，一次工具调用前后各一次；
 // 改成最多 30 秒写一次、不等它（谁先写谁后写都不影响，2026-11-27 Codex 复审）。动作状态照旧按顺序写完再继续：先后决定她演哪个动作
 let seenAt = 0
@@ -37,17 +44,35 @@ function heartbeat($: EngineInterface): void {
   seenAt = now
   write($, 'seen-plugin', String(Math.floor(now / 1000))).catch(() => {})
 }
-async function setState($: EngineInterface, state: State): Promise<void> {
+// 写文件按先后排队：只加字段的那次要先读 claude-state.json 再写回，不排队的话会把同时写进去的新动作盖掉
+let writeChain: Promise<unknown> = Promise.resolve()
+const inOrder = (job: () => Promise<unknown>) => (writeChain = writeChain.then(job, job))
+// 只给 claude-state.json 补 focus / subagents，动作不动；文件现在属于别的会话就不碰
+async function tagState($: EngineInterface, sid: string, view: View): Promise<void> {
+  const d = await stateDir($); if (!d) return
+  const file = `${d}${sep}claude-state.json`
+  const current = JSON.parse(await $.fs.read(file))
+  if (current.sid === sid) await $.fs.write(file, JSON.stringify({ ...current, ...view }))
+}
+// sessionOnly：只更新这个会话自己的文件（焦点、子代理有变化），claude-state.json 只补字段
+async function setState($: EngineInterface, state: State, view: View, sessionOnly = false): Promise<void> {
   try {
     heartbeat($)
-    let sid = ''
-    try { sid = await $.session.id() } catch {}
     const { pose, event, ts } = state
-    await Promise.allSettled([
-      write($, 'claude-state.json', { ...state, sid, noticeV: 1 }),
-      sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, pose, event, ts }),
-    ])
+    // 先排队、再在队伍里取会话 id：先取 id 再排队的话，同时进来的两次调用可能排反，旧画面盖掉新画面
+    await inOrder(async () => {
+      let sid = ''
+      try { sid = await $.session.id() } catch {}
+      return Promise.allSettled([
+        sessionOnly ? tagState($, sid, view) : write($, 'claude-state.json', { ...state, sid, noticeV: 1, ...view }),
+        sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, pose, event, ts, ...view }),
+      ])
+    })
   } catch {}   // 写不了就算了：不能影响 Claude
+}
+
+function focusOf(value: unknown): Focus['state'] {
+  return value === 'focused' || value === 'blurred' ? value : 'unknown'
 }
 
 // Durable per-session notifications avoid losing a short-lived state between pet polls.
@@ -121,25 +146,72 @@ export const NO_QUOTA = { text: '', low: false, bars: [] as never[] }
 
 const BIG_JOB_TOOLS = 8   // 一轮里用了这么多次工具，完成时「得意」一下
 
+// 这个会话的状态文件里除了动作以外的部分。校验器要求 $ 只传给文件顶层声明的函数，所以这些操作都放在顶层，状态放进 Mirror 传进来
+type Mirror = {
+  focus: Focus
+  subagents: Map<string, Omit<SubagentEntry, 'id'>>   // agentId → 最后一次动静；最久没动静的排最前
+  last: { pose: string; event: string }                    // 这个会话最近一次写的动作，只改焦点 / 子代理时沿用
+  reaper?: { cancel: () => void }                          // 只在有子代理小角色时才跑，没有了就自己停
+}
+const SUBAGENT_IDLE_S = 120, DONE_SHOWN_S = 5, MAX_SUBAGENTS = 20
+const now = () => Date.now() / 1000
+const newMirror = (): Mirror => ({ focus: { state: 'unknown', ts: now() }, subagents: new Map(), last: { pose: 'idle', event: 'SessionStart' } })
+function prune(m: Mirror): void {
+  const t = now()
+  for (const [id, s] of m.subagents) if (s.done ? t - s.ts >= DONE_SHOWN_S : t - s.ts > SUBAGENT_IDLE_S) m.subagents.delete(id)
+}
+function liveSubagents(m: Mirror): number {
+  prune(m)
+  return [...m.subagents.values()].filter(s => !s.done).length
+}
+function viewOf(m: Mirror): View {
+  prune(m)
+  return { focus: m.focus, subagents: [...m.subagents].map(([id, s]) => ({ id, ...s })) }
+}
+function mark(m: Mirror, id: string, pose: string, done = false): void {
+  m.subagents.delete(id)   // 重新插入，让最久没动静的排最前
+  m.subagents.set(id, { pose, ts: now(), done })
+  while (m.subagents.size > MAX_SUBAGENTS) m.subagents.delete(m.subagents.keys().next().value as string)
+}
+function stopReaper(m: Mirror): void {
+  try { m.reaper?.cancel() } catch {}
+  m.reaper = undefined
+}
+// done 的小角色 5 秒后撤、2 分钟没动静的撤：没有新事件时靠它定时刷新文件。第一个小角色出现时才开，撤光了就停，会话结束时也停
+function ensureReaper($: EngineInterface, m: Mirror): void {
+  if (m.reaper || m.subagents.size === 0) return
+  try {
+    m.reaper = $.clock.every(1000, () => {
+      const before = m.subagents.size
+      prune(m)
+      if (m.subagents.size !== before) void touch($, m).catch(() => {})
+      if (m.subagents.size === 0) stopReaper(m)
+    })
+  } catch {}
+}
+function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
+  m.last = { pose: state.pose, event: state.event }
+  return setState($, state, viewOf(m))
+}
+// 动作没变、只有焦点或子代理变了：把这个会话的文件刷新一遍（ts 刷成现在，桌宠 600 秒的过期筛选才不会丢掉有焦点的会话）
+function touch($: EngineInterface, m: Mirror): Promise<void> {
+  return setState($, { ...m.last, tool: '', ts: now() }, viewOf(m), true)
+}
+
 export const register: Register = on => {
   let tools = 0
-  const now = () => Date.now() / 1000
   // 子代理和主对话同时干活（2026-11-26 用户定）：派活以后主对话照常换动作（桌宠那边先播满派活的一圈）；
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机（桌宠先演派活的收尾）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
   // 子代理 2 分钟没动静（没收到它的结束事件）就当它结束了
-  const subagents = new Map<string, number>()   // agentId → 最后一次动静（秒）
+  // 子代理各自的动作另外写进 subagents 字段（桌宠按它画小角色），不受上面「主对话忙就不写派活」的限制：每次变化都写这个会话的文件（主对话忙时不等写完再放行）
   let mainBusy = false
-  const liveSubagents = () => {
-    const t = now()
-    for (const [id, ts] of subagents) if (t - ts > 120) subagents.delete(id)
-    return subagents.size
-  }
-
+  const m = newMirror()
   on('session.start', async ($, e, next) => {
-    mainBusy = false; subagents.clear()
+    mainBusy = false; m.subagents.clear(); stopReaper(m)
+    try { m.focus = { state: focusOf((await $.state.get({ plugin: 'engine', key: 'focus' })).value), ts: now() } } catch {}
     void ensurePet($).catch(() => {})
-    await setState($, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
+    await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
     // 这次会话 Claude Code 一个认得的额度都没报（换成别的模型 / 别家接口时就是这样）：写一份空额度把旧数字清掉，
     // 不然桌宠会一直挂着上次官方账号的数（2026-11-15）。只有 usage() 真的拿到了结果才清，读不到（抛错）就不动
     try {
@@ -149,11 +221,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // 窗口 / 标签页的焦点变了（引擎按会话各自报）：原样记下，防抖由桌宠做。只刷新这个会话的文件，不动主对话的动作
+  on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => {
+    m.focus = { state: focusOf(e.value), ts: now() }
+    void touch($, m).catch(() => {})   // 不等写完再放行：写文件按顺序排队，不会乱
+    return next(e)
+  })
+
+  // 会话结束（含这个外挂被关掉）：停掉清理定时器
+  on('session.end', async ($, e, next) => {
+    stopReaper(m)
+    return next(e)
+  })
+
   on('prompt.submit', async ($, e, next) => {
     void ensurePet($).catch(() => {})
     tools = 0
     mainBusy = true
-    await setState($, { pose: 'listening', event: 'UserPromptSubmit', tool: '', ts: now() })
+    await put($, m, { pose: 'listening', event: 'UserPromptSubmit', tool: '', ts: now() })
     return next(e)
   })
 
@@ -161,33 +246,43 @@ export const register: Register = on => {
     // 子代理自己的工具调用：主对话还在等它，她继续派活，不跟着它的每一步换成看书、干活（换来换去会闪），
     // 也不算进「一轮用了多少次工具」。子代理在后台跑时主对话的 Agent 调用马上就返回，靠这里把派活续上（2026-11-24）
     if (e.agentId) {
-      subagents.set(String(e.agentId), now())
-      if (!mainBusy) await setState($, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
-      return next(e)
+      const id = String(e.agentId)
+      mark(m, id, poseForTool(e.tool))
+      ensureReaper($, m)
+      if (!mainBusy) await put($, m, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
+      else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
+      const r = await next(e)
+      if (m.subagents.get(id)?.done === false) {   // 这一步做完、下一步还没开始：想事情（不等这次写完再放行）
+        mark(m, id, 'thinking')
+        void touch($, m).catch(() => {})
+      }
+      return r
     }
     tools += 1
     if (e.tool.toLowerCase() === 'askuserquestion') await notify($, 'waiting')
-    await setState($, { pose: poseForTool(e.tool), event: 'PreToolUse', tool: e.tool, ts: now() })
+    await put($, m, { pose: poseForTool(e.tool), event: 'PreToolUse', tool: e.tool, ts: now() })
     const r = await next(e)
     const failed = 'deny' in r && r.deny !== undefined ? true : r.isError === true
-    await setState($, { pose: failed ? 'oops' : 'thinking', event: 'PostToolUse', tool: e.tool, ts: now() })
+    await put($, m, { pose: failed ? 'oops' : 'thinking', event: 'PostToolUse', tool: e.tool, ts: now() })
     return r
   })
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) {   // 子代理做完：不庆祝、不发「完成」通知，主对话接着干；最后一个做完、主对话也闲着，回待机
-      subagents.delete(String(e.agentId))
-      if (!mainBusy && liveSubagents() === 0) await setState($, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
+      mark(m, String(e.agentId), 'happy', true)
+      ensureReaper($, m)
+      if (!mainBusy && liveSubagents(m) === 0) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
+      else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
       return next(e)
     }
     const r = await next(e)
     const pose = e.reason === 'answer' ? (tools >= BIG_JOB_TOOLS ? 'proud' : 'happy') : e.reason === 'aborted' ? 'surprised' : 'oops'
     tools = 0
     mainBusy = false
-    if (liveSubagents() > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
+    if (liveSubagents(m) > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
       const ts = now()
-      await setState($, { pose: 'delegating', event: 'Stop', tool: '', ts, after: pose, afterTs: ts })
-    } else await setState($, { pose, event: 'Stop', tool: '', ts: now() })
+      await put($, m, { pose: 'delegating', event: 'Stop', tool: '', ts, after: pose, afterTs: ts })
+    } else await put($, m, { pose, event: 'Stop', tool: '', ts: now() })
     if (e.reason === 'answer') await notify($, 'complete')
     else if (e.reason !== 'aborted') await notify($, 'error')
     return r
@@ -197,7 +292,7 @@ export const register: Register = on => {
   on('classic.Notification', async ($, e, next) => {
     const kind = String(e.notification_type ?? '').toLowerCase()
     if (kind === 'permission_prompt' || kind === 'elicitation_dialog') {
-      await setState($, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
+      await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
       await notify($, 'waiting')
     }
     return next(e)
@@ -206,9 +301,9 @@ export const register: Register = on => {
   // 压缩上下文：只管主对话；手动 /compact 压完这一轮就结束了，得自己收尾
   on('session.compact', async ($, e, next) => {
     const shown = (e.trigger === 'manual' || e.trigger === 'auto') && !e.agentId
-    if (shown) await setState($, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
+    if (shown) await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
     const r = await next(e)
-    if (shown) await setState($, e.trigger === 'manual'
+    if (shown) await put($, m, e.trigger === 'manual'
       ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
       : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
     return r
