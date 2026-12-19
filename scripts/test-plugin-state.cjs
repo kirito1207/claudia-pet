@@ -175,22 +175,43 @@ Date.now = () => clock;
   let listCalls = 0;
   $.agent = { list: async () => { listCalls++; return Object.entries(statuses).map(([id, status]) => ({ id, status })); } };
   await send('session.start', {});
-  statuses['live-1'] = 'running'; statuses['wait-1'] = 'waiting'; statuses['done-1'] = 'running'; statuses['dead-1'] = 'running';
-  for (const id of ['live-1', 'wait-1', 'done-1', 'dead-1', 'gone-1']) await send('tool.call', { tool: 'Read', agentId: id });
+  const ids = ['live-1', 'wait-1', 'pend-1', 'done-1', 'dead-1', 'idle-1', 'gone-1'];
+  Object.assign(statuses, { 'live-1': 'running', 'wait-1': 'waiting', 'pend-1': 'pending', 'done-1': 'running', 'dead-1': 'running', 'idle-1': 'running', 'gone-1': 'running' });
+  for (const id of ids) await send('tool.call', { tool: 'Read', agentId: id });
   assert.equal(liveTimers(), 1);
-  statuses['done-1'] = 'completed'; statuses['dead-1'] = 'killed';   // gone-1 was never in the list
   await advance(2);
   assert.ok(listCalls >= 1, 'agent list never polled');
-  assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking', 'done-1:happy:done', 'dead-1:happy:done'], 'completed / killed not done, or absent entry kept');
+  assert.deepEqual(subs(), ids.map(id => `${id}:thinking`), 'running / waiting / pending entry not alive');
+  Object.assign(statuses, { 'done-1': 'completed', 'dead-1': 'killed', 'idle-1': 'idle' }); delete statuses['gone-1'];   // gone-1 was listed before
+  await advance(2);
+  assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking', 'pend-1:thinking', 'done-1:happy:done', 'dead-1:happy:done', 'idle-1:happy:done'], 'completed / killed / idle not done, or listed-then-absent entry kept');
   await advance(3); assert.ok(subs().includes('done-1:happy:done'), 'done entry left before 5 s');
-  await advance(4); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking'], 'done entries not removed after DONE_SHOWN_S');
-  await advance(600); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking'], 'running agent with no events for 10 minutes was removed');
+  await advance(4); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking', 'pend-1:thinking'], 'done entries not removed after DONE_SHOWN_S');
+  await advance(600); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking', 'pend-1:thinking'], 'running agent with no events for 10 minutes was removed');
   statuses['live-1'] = 'failed'; delete statuses['wait-1'];
-  await advance(2); assert.deepEqual(subs(), ['live-1:happy:done'], 'failed not done, or absent running entry kept');
-  await advance(6); assert.deepEqual(subs(), []);
+  await advance(2); assert.deepEqual(subs(), ['pend-1:thinking', 'live-1:happy:done'], 'failed not done, or listed-then-absent running entry kept');
+  await advance(6); assert.deepEqual(subs(), ['pend-1:thinking']);
+  delete statuses['pend-1']; await advance(2); assert.deepEqual(subs(), []);
+
+  // the last subagent stopped without a turn.complete: main leaves delegating once; a busy main turn keeps its own pose
+  await send('session.start', {});
+  statuses['stop-1'] = 'running';
+  await send('tool.call', { tool: 'Read', agentId: 'stop-1' });
+  await advance(2); assert.equal(main().pose, 'delegating');
+  statuses['stop-1'] = 'killed'; await advance(2);
+  assert.deepEqual(subs(), ['stop-1:happy:done']);
+  assert.equal(main().pose, 'idle'); assert.equal(main().event, 'SubagentsDone', 'main stayed delegating after the last subagent was killed');
+  const doneTs = main().ts;
+  await advance(8); assert.deepEqual(subs(), []); assert.equal(main().ts, doneTs, 'SubagentsDone written again after the transition');
+  await send('prompt.submit', {});
+  statuses['stop-2'] = 'running';
+  await send('tool.call', { tool: 'Read', agentId: 'stop-2' });
+  statuses['stop-2'] = 'killed'; await advance(2);
+  assert.equal(main().pose, 'listening', 'a busy main turn lost its pose when the last subagent ended');
+  await advance(8); delete statuses['stop-1']; delete statuses['stop-2'];
   assert.equal(liveTimers(), 0, 'cleanup timer still ticks after the last entry left');
 
-  // no usable list (list() throws, or no $.agent): an entry with a tool call in flight stays, an idle one leaves after 120 s
+  // no usable list (list() throws, no $.agent) or an id the list never names (workflow agents, engine forks): an entry with a tool call in flight stays, an idle one leaves after 120 s
   const withoutList = async label => {
     await send('session.start', {});
     let release; const gate = new Promise(r => { release = r; });
@@ -204,6 +225,8 @@ Date.now = () => clock;
     await advance(15); assert.deepEqual(subs(), [], `${label}: idle entry kept past 120 s`);
     assert.equal(liveTimers(), 0);
   };
+  for (const id of Object.keys(statuses)) delete statuses[id];
+  await withoutList('list never names the id');
   $.agent = { list: async () => { throw Error('list failed'); } };
   await withoutList('list() throws');
   delete $.agent;
