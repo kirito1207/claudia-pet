@@ -10,6 +10,7 @@ namespace Claudia
         static readonly Dictionary<string, string> Keys = new Dictionary<string, string>   // 键 → 值的类型：string / number
         {
             ["bubbleBg"] = "string", ["bubbleBgOpacity"] = "number",
+            ["bubbleText"] = "string", ["bubbleTextOpacity"] = "number", ["nameText"] = "string", ["nameTextOpacity"] = "number",
         };
 
         public static bool IsKey(string key) => Keys.ContainsKey(key);

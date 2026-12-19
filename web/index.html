@@ -16,7 +16,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-
 #foot { min-height: calc(62px * max(1, var(--k))); flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
 #bubble { position: relative; z-index: 3; margin-bottom: calc(-10px * var(--k)); max-width: calc(228px * var(--k)); min-height: calc(18px * var(--k));
   margin-top: calc(4px * var(--k)); padding: calc(5px * var(--k)) calc(11px * var(--k)); border-radius: calc(12px * var(--k));
-  background: var(--bubble-bg, rgba(255,255,255,.95)); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: #4a2418;
+  background: var(--bubble-bg, rgba(255,255,255,.95)); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: var(--bubble-fg, #4a2418);
   font-size: calc(13px * var(--k)); line-height: 1.35; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.12);
   transition: opacity .3s, transform .3s; }
 #bubble.hide { opacity: 0; transform: translateY(4px); }
@@ -103,16 +103,16 @@ html.cardrow #bubble:not(.hide) { transform: translateY(calc(-14px * max(1, var(
 @keyframes leave { 0% { transform: none; } 100% { transform: translateX(28%) rotate(4deg); opacity: 0; } }
 @keyframes dash { 0%, 55% { transform: none; } 100% { transform: translateX(28%) rotate(4deg); opacity: 0; } }
 /* 名牌和额度不垫白底：透明背景，字带一圈白色描边，落在 Claude 窗口浅色、深色背景上都看得清 */
-#caption, #quota { --halo: calc(1px * var(--k)); text-shadow: 0 0 var(--halo) #fff, 0 0 calc(var(--halo) * 2) #fff, 0 0 calc(var(--halo) * 3) rgba(255,255,255,.9), 0 0 calc(var(--halo) * 4) rgba(255,255,255,.7); }
+#caption, #quota { opacity: var(--name-o, 1); --halo: calc(1px * var(--k)); text-shadow: 0 0 var(--halo) #fff, 0 0 calc(var(--halo) * 2) #fff, 0 0 calc(var(--halo) * 3) rgba(255,255,255,.9), 0 0 calc(var(--halo) * 4) rgba(255,255,255,.7); }
 #caption { margin-top: calc(-2px * var(--k)); padding: calc(2px * var(--k)) calc(9px * var(--k)); border-radius: calc(8px * var(--k)); background: transparent;
-  color: #6b4a3a; font-weight: 600; font-size: calc(11px * var(--k)); min-height: calc(14px * var(--k));
+  color: var(--name-fg, #6b4a3a); font-weight: 600; font-size: calc(11px * var(--k)); min-height: calc(14px * var(--k));
   max-width: calc(236px * var(--k)); box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #caption:empty { visibility: hidden; }
 html.no-name #caption { display: none; }
 /* 额度关掉：整块不显示（!important：压过 #quota.bars:not(:empty) 的 display: grid）。底栏有最小高度，人物位置不变；隐藏后点击穿过这块空位（见 hitRects） */
 html.no-quota #quota { display: none !important; }
 #quota { max-width: calc(236px * var(--k)); text-align: center; line-height: 1.35; margin-top: calc(2px * var(--k)); padding: calc(1px * var(--k)) calc(8px * var(--k));
-  border-radius: calc(7px * var(--k)); background: transparent; color: #6b4a3a; font-weight: 600; font-size: calc(10px * var(--k)); }
+  border-radius: calc(7px * var(--k)); background: transparent; color: var(--name-fg, #6b4a3a); font-weight: 600; font-size: calc(10px * var(--k)); }
 #quota:empty { display: none; }
 #quota div { white-space: nowrap; }
 #quota.low { color: #c0392b; background: transparent; }
@@ -257,7 +257,7 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 //   setCharacter(id)        设定角色（Claudia 只有 Claude 娘）
 //   applyCharState(id, s)   Claude 的工作状态（插件写的 claude-state.json）
 //   setQuota(id, q, at)     Claude 的额度（插件写的 claude-quota.json；at 是它的修改时间，秒）
-//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, … }，只含用户改过的项，缺项用 appearance.js 的默认值（= 以前的样子）
+//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, bubbleText, … }，只含用户改过的项，缺项用 appearance.js 的默认值（= 以前的样子）
 //   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示
 //   handleClick(kind)       单击 = pat（摸摸头），右键菜单「戳一下」= poke
 
@@ -577,6 +577,10 @@ function quotaTier(q) {
 function setAppearance(raw) {
   const a = Appearance.resolve(raw), root = document.documentElement.style
   root.setProperty('--bubble-bg', Appearance.rgba(a.bubbleBg, a.bubbleBgOpacity))   // 气泡的底色带透明度；整个气泡的 opacity 是显示 / 隐藏用的，不能拿来调
+  root.setProperty('--bubble-fg', Appearance.rgba(a.bubbleText, a.bubbleTextOpacity))
+  // 名牌和额度一组：颜色只套主文字（快用完的红字、灰色小字、额度条保持原色）；透明度套整块，用元素的 opacity（它们不像气泡要靠 opacity 显示 / 隐藏）
+  root.setProperty('--name-fg', a.nameText)
+  root.setProperty('--name-o', String(a.nameTextOpacity))
 }
 // 名牌上的名字：设置里可以关掉（额度照常显示）
 function setShowName(on) { document.documentElement.classList.toggle('no-name', !on) }

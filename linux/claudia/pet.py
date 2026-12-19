@@ -31,7 +31,8 @@ WALK_MIN_ROOM = 24
 
 PHYSICS_RANGES = store.physics_ranges()   # 编号 → {min, max, default, step}，三端共用 web/physics.json
 # 外观设置（同 app/src/Appearance.cs）：键 → 值的类型（string / number）。外壳只认键和类型，颜色格式、透明度范围和默认值都在 web/appearance.js
-APPEARANCE_KEYS = {"bubbleBg": "string", "bubbleBgOpacity": "number"}
+APPEARANCE_KEYS = {"bubbleBg": "string", "bubbleBgOpacity": "number", "bubbleText": "string", "bubbleTextOpacity": "number",
+                   "nameText": "string", "nameTextOpacity": "number"}
 
 
 def num(v):
