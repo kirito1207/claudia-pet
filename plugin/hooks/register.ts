@@ -120,24 +120,46 @@ export function quotaOf(limits: Limit[]) {
 export const NO_QUOTA = { text: '', low: false, bars: [] as never[] }
 
 const BIG_JOB_TOOLS = 8   // 一轮里用了这么多次工具，完成时「得意」一下
+const now = () => Date.now() / 1000
+
+// 这个会话里要跨事件记住的东西。校验器要求 $ 只传给文件顶层声明的函数，所以用到 $ 的操作放在顶层，状态从这里传进去
+type Mirror = {
+  mainBusy: boolean                // 主对话这一轮还在干活
+  subagents: Map<string, number>   // agentId → 最后一次动静（秒）
+  running: Map<string, number>     // agentId → 还没返回的工具调用数
+}
+const SUBAGENT_IDLE_S = 120
+const SUBAGENT_ALIVE = new Set(['pending', 'running', 'waiting'])
+
+function addRunning(m: Mirror, id: string, delta: number): void {
+  const n = (m.running.get(id) ?? 0) + delta
+  if (n > 0) m.running.set(id, n); else m.running.delete(id)
+}
+// 还在跑的子代理有几个。以引擎记的状态为准（$.agent.list()）；引擎没列出来的（工作流的子代理、取不到名单），
+// 2 分钟没动静、也没有工具在跑的才当它结束了。以前只看「2 分钟没动静」，而动静只在工具开始时记，一次跑超过 2 分钟的工具就会被当成结束（PR #12）
+async function liveSubagents($: EngineInterface, m: Mirror): Promise<number> {
+  if (m.subagents.size === 0) return 0
+  let status = new Map<string, string>()
+  try { status = new Map((await $.agent.list()).map(a => [a.id, a.status])) } catch {}
+  const t = now()
+  for (const [id, ts] of m.subagents) {
+    const st = status.get(id)
+    const alive = st !== undefined ? SUBAGENT_ALIVE.has(st) : t - ts <= SUBAGENT_IDLE_S || m.running.has(id)
+    if (!alive) m.subagents.delete(id)
+  }
+  return m.subagents.size
+}
 
 export const register: Register = on => {
   let tools = 0
-  const now = () => Date.now() / 1000
   // 子代理和主对话同时干活（2026-11-26 用户定）：派活以后主对话照常换动作（桌宠那边先播满派活的一圈）；
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机（桌宠先演派活的收尾）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
-  // 子代理 2 分钟没动静（没收到它的结束事件）就当它结束了
-  const subagents = new Map<string, number>()   // agentId → 最后一次动静（秒）
-  let mainBusy = false
-  const liveSubagents = () => {
-    const t = now()
-    for (const [id, ts] of subagents) if (t - ts > 120) subagents.delete(id)
-    return subagents.size
-  }
+  // 没收到结束事件的子代理还在不在跑，见 liveSubagents
+  const m: Mirror = { mainBusy: false, subagents: new Map(), running: new Map() }
 
   on('session.start', async ($, e, next) => {
-    mainBusy = false; subagents.clear()
+    m.mainBusy = false; m.subagents.clear(); m.running.clear()
     void ensurePet($).catch(() => {})
     await setState($, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
     // 这次会话 Claude Code 一个认得的额度都没报（换成别的模型 / 别家接口时就是这样）：写一份空额度把旧数字清掉，
@@ -152,7 +174,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     void ensurePet($).catch(() => {})
     tools = 0
-    mainBusy = true
+    m.mainBusy = true
     await setState($, { pose: 'listening', event: 'UserPromptSubmit', tool: '', ts: now() })
     return next(e)
   })
@@ -161,9 +183,16 @@ export const register: Register = on => {
     // 子代理自己的工具调用：主对话还在等它，她继续派活，不跟着它的每一步换成看书、干活（换来换去会闪），
     // 也不算进「一轮用了多少次工具」。子代理在后台跑时主对话的 Agent 调用马上就返回，靠这里把派活续上（2026-11-24）
     if (e.agentId) {
-      subagents.set(String(e.agentId), now())
-      if (!mainBusy) await setState($, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
-      return next(e)
+      const id = String(e.agentId)
+      m.subagents.set(id, now())
+      addRunning(m, id, 1)
+      try {
+        if (!m.mainBusy) await setState($, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
+        return await next(e)
+      } finally {
+        addRunning(m, id, -1)
+        if (m.subagents.has(id)) m.subagents.set(id, now())   // 从工具返回时重新算 2 分钟
+      }
     }
     tools += 1
     if (e.tool.toLowerCase() === 'askuserquestion') await notify($, 'waiting')
@@ -176,15 +205,16 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) {   // 子代理做完：不庆祝、不发「完成」通知，主对话接着干；最后一个做完、主对话也闲着，回待机
-      subagents.delete(String(e.agentId))
-      if (!mainBusy && liveSubagents() === 0) await setState($, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
+      m.subagents.delete(String(e.agentId))
+      if (!m.mainBusy && await liveSubagents($, m) === 0 && !m.mainBusy) await setState($, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
       return next(e)
     }
     const r = await next(e)
     const pose = e.reason === 'answer' ? (tools >= BIG_JOB_TOOLS ? 'proud' : 'happy') : e.reason === 'aborted' ? 'surprised' : 'oops'
+    const live = await liveSubagents($, m)
     tools = 0
-    mainBusy = false
-    if (liveSubagents() > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
+    m.mainBusy = false
+    if (live > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
       const ts = now()
       await setState($, { pose: 'delegating', event: 'Stop', tool: '', ts, after: pose, afterTs: ts })
     } else await setState($, { pose, event: 'Stop', tool: '', ts: now() })

@@ -1,0 +1,86 @@
+// Loads plugin/hooks/register.ts (or the file given as argv[2]) with a fake engine `$` and checks the poses it writes:
+// a subagent whose tool runs past 120 s still counts as working, and the engine's agent list decides when there is one.
+// Harness taken from sov1n14's test of the same name in PR #12.
+const assert = require('assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { stripTypeScriptTypes } = require('node:module');
+
+const prefix = 'TEST-HOME\\.claudia\\state\\';
+const realNow = Date.now;
+let clock = 1_800_000_000_000;   // fake ms; Date.now is replaced for the whole run
+Date.now = () => clock;
+
+(async () => {
+  const file = process.argv[2] || path.join(__dirname, '../plugin/hooks/register.ts');
+  const source = stripTypeScriptTypes(fs.readFileSync(file, 'utf8'));
+  const { register } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const handlers = {};
+  register((name, ...rest) => { handlers[name] = rest.at(-1); });
+
+  const files = new Map();
+  const $ = {
+    env: { get: async key => key === 'USERPROFILE' ? 'TEST-HOME' : undefined },
+    fs: { exists: async () => false, read: async p => { if (!files.has(p)) throw Error('missing'); return files.get(p); },
+      write: async (p, s) => { files.set(p, s); } },
+    session: { id: async () => 'session-a', usage: async () => ({ rateLimits: [] }) },
+  };
+  const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+  const send = async (name, e, inner = async e => ({ ...e, isError: false })) => { const r = await handlers[name]($, e, inner); await flush(); return r; };
+  const read = name => JSON.parse(files.get(prefix + name));
+  const main = () => read('claude-state.json');
+  // starts a tool call and leaves it running; the returned function lets it finish
+  const pending = async (tool, agentId) => {
+    let release; const gate = new Promise(r => { release = r; });
+    const done = handlers['tool.call']($, { tool, agentId }, async e => { await gate; return { ...e, isError: false }; });
+    await flush();
+    return async () => { release(); await done; await flush(); };
+  };
+
+  // ---- subagents: who still counts as working ----
+  const subagentRuns = async label => {
+    await send('session.start', {}); await send('prompt.submit', {});
+    const finish = await pending('Bash', 'slow');
+    clock += 150_000;   // one tool call of 150 s, no event from the subagent meanwhile
+    await send('turn.complete', { reason: 'answer' });
+    assert.equal(main().pose, 'delegating', `${label}: a subagent inside a 150 s tool call was dropped`);
+    assert.equal(main().after, 'happy');
+    await send('turn.complete', { agentId: 'other' });   // another subagent ends; the slow one keeps her delegating
+    assert.equal(main().pose, 'delegating', `${label}: went idle while a subagent still ran a tool`);
+    await finish();
+    await send('turn.complete', { agentId: 'slow' });
+    assert.equal(main().pose, 'idle'); assert.equal(main().event, 'SubagentsDone');
+  };
+  await subagentRuns('no $.agent');
+  $.agent = { list: async () => { throw Error('list failed'); } };
+  await subagentRuns('list() throws');
+  $.agent = { list: async () => [] };
+  await subagentRuns('not in the list');
+
+  // without a listed status, 120 s with no tool running still ends it, counted from the tool's return
+  await send('session.start', {}); await send('prompt.submit', {});
+  const finishTool = await pending('Bash', 'quiet'); clock += 150_000; await finishTool();
+  clock += 100_000; await send('turn.complete', { reason: 'answer' });
+  assert.equal(main().pose, 'delegating', 'dropped less than 120 s after its tool returned');
+  await send('prompt.submit', {}); clock += 30_000; await send('turn.complete', { reason: 'answer' });
+  assert.equal(main().pose, 'happy', 'a subagent silent for over 120 s still counted');
+  // a tool call that throws does not leave it counted as running forever
+  await send('session.start', {}); await send('prompt.submit', {});
+  await assert.rejects(handlers['tool.call']($, { tool: 'Bash', agentId: 'broken' }, async () => { throw Error('tool failed'); }), /tool failed/);
+  clock += 121_000; await send('turn.complete', { reason: 'answer' }); assert.equal(main().pose, 'happy');
+
+  // a listed status wins over both the clock and a call that never returned
+  for (const [status, pose] of [['pending', 'delegating'], ['running', 'delegating'], ['waiting', 'delegating'],
+    ['idle', 'happy'], ['completed', 'happy'], ['failed', 'happy'], ['killed', 'happy']]) {
+    $.agent = { list: async () => [{ id: 'listed', status }] };
+    await send('session.start', {}); await send('prompt.submit', {});
+    if (pose === 'delegating') { await send('tool.call', { tool: 'Read', agentId: 'listed' }); clock += 600_000; }
+    else await pending('Bash', 'listed');
+    await send('turn.complete', { reason: 'answer' });
+    assert.equal(main().pose, pose, `status ${status}`);
+  }
+  delete $.agent;
+
+  Date.now = realNow;
+  console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent');
+})().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });
