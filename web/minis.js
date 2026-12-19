@@ -7,10 +7,14 @@ const Minis = (() => {
   // 舞台里主角每个原片像素画 180.75 × 638/640 ÷ 281 = .6412（sheet-player 的 S），所以小角色 = 95 × .6412 ÷ 281
   const SCALE = .2168, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
   const STAGE_CX = 125, FEET_Y = 231.6   // 舞台（250×241）里主角的中线和脚底（#body 的底边 = 241 × (.211 + .75)）
-  // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上。间距按「看得见的像素」留够（透明度 ≥ 32，含零星的光点和光晕），原片像素、中线 SHEET.centerX 左右：
-  // 小角色七种姿态里最远的一帧，往左伸 174（running）、往右伸 154（happy），×SCALE = 37.7 / 33.4；相邻两个 33.4 + 37.7 = 71.1，再留 4 的缝，PITCH 取 76；
-  // 主角「忙碌-左右看」（有小角色时播的）最远的一帧，往左伸 148、往右伸 132，×.6412 = 94.9 / 84.6；最里面一个再隔 6，左排 94.9 + 6 + 33.4 = 134.3，右排 84.6 + 6 + 37.7 = 128.4，FIRST_DX 取 135
-  const FIRST_DX = 135, PITCH = 76
+  // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上。间距只按「人身」留够，外围的闪光、光晕允许交叠。
+  // 人身 = 每帧里透明度 ≥ 200 的像素中最大的一块相连区域（8 邻接，不含零星光点和软光晕），原片像素、中线 SHEET.centerX 左右，取片子里最远的一帧（scripts/test-minis.cjs 逐帧量的）：
+  // reading 122/125，writing 127/124，searching 122/130，running 124/120，thinking 126/119，asking 121/118，happy 132/126，busy 148/132（左/右）。
+  // 小角色会播 busy（它自己又派出子代理时），所以最远的一帧往左伸 148、往右伸 132，×SCALE = 32.1 / 28.6；相邻两个 32.1 + 28.6 = 60.7，再留 4 的缝，PITCH 取 65；
+  // 主角「忙碌-左右看」（有小角色时播的）人身最远的一帧，往左伸 148、往右伸 132，×.6412 = 94.9 / 84.6；最里面一个再隔 6，左排 94.9 + 6 + 28.6 = 129.5，右排 84.6 + 6 + 32.1 = 122.7，FIRST_DX 取 130
+  const FIRST_DX = 130, PITCH = 65
+  // 它自己又派出子代理（姿态 delegating）时和主角一致播 busy，不播派活原片（原片里自带两个小人）
+  const CLIP_OF_POSE = { delegating: 'busy' }
   const minis = new Map(), retired = new Set()
   let tickTimer = 0, extra = 0
 
@@ -40,9 +44,10 @@ const Minis = (() => {
   function seek(c, frame) { if (c.v.readyState >= 1) c.v.currentTime = (frame + .02) / c.fps }
 
   function start(m, pose) {
-    const a = anim(pose) || anim('thinking')
+    const clip = CLIP_OF_POSE[pose] || pose
+    const a = anim(clip) || anim('thinking')
     if (!a) return
-    m.pose = pose; m.shownAt = Date.now(); m.el.dataset.pose = pose
+    m.pose = pose; m.shownAt = Date.now(); m.el.dataset.pose = pose; m.el.dataset.clip = clip
     const v = document.createElement('video')
     v.muted = true; v.playsInline = true; v.preload = 'auto'
     const c = { v, fps: a.fps || SHEET.fps, from: a.from || 0, to: a.to ?? (a.frames ?? SHEET.frames) - 1, loop: !!a.loop, cycle: a.cycle, ready: false, ended: false, cancel: null }

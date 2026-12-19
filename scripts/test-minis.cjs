@@ -65,16 +65,40 @@ function manifest() {
     }
   }, BAKED_MINI_H)
   const overlap = (a, b) => !(a.r <= b.l || a.l >= b.r || a.b <= b.t || a.t >= b.b)
-  // 每个姿态的片子里，看得见的像素（透明度 ≥ ALPHA_VISIBLE，含零星的光点）离中线 SHEET.centerX 最远伸出多少（原片像素）：
-  // 逐帧解码、画到 canvas 上读回，范围和小角色播放的一样（anim() 的 from..to）。canvas 读回要求视频不跨源，所以单开一个允许读本地文件的浏览器
-  const ALPHA_VISIBLE = 32
-  const measureReach = async poses => {
+  // 人身 = 每帧里透明度 ≥ BODY_ALPHA 的像素中最大的一块相连区域（8 邻接），不含零星的光点和软光晕。
+  // 每个姿态的片子里，人身离中线 SHEET.centerX 最远伸出多少（原片像素，所有帧里取最大）：逐帧解码、画到 canvas 上读回，范围和小角色播放的一样（anim() 的 from..to）。
+  // canvas 读回要求视频不跨源，所以单开一个允许读本地文件的浏览器
+  const BODY_ALPHA = 200
+  const measureBodies = async poses => {
     const mb = await chromium.launch({ channel: 'msedge', headless: true, args: ['--allow-file-access-from-files'] })
     try {
       const page = await boot({}, mb)
       return await page.evaluate(async ({ poses, thr }) => {
-        const cv = document.createElement('canvas'); cv.width = SHEET.w; cv.height = SHEET.h
+        const W = SHEET.w, H = SHEET.h
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H
         const ctx = cv.getContext('2d', { willReadFrequently: true }), out = {}
+        const label = new Int32Array(W * H), stack = new Int32Array(W * H)
+        const bodyExtent = d => {   // 最大一块相连区域的左右边界
+          label.fill(0)
+          let best = null, id = 0
+          for (let s = 0; s < W * H; s++) {
+            if (label[s] || d[s * 4 + 3] < thr) continue
+            let sp = 0, n = 0, l = W, r = -1
+            stack[sp++] = s; label[s] = ++id
+            while (sp) {
+              const p = stack[--sp], x = p % W, y = (p / W) | 0
+              n++; if (x < l) l = x; if (x > r) r = x
+              for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const nx = x + dx, ny = y + dy
+                if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue
+                const q = ny * W + nx
+                if (!label[q] && d[q * 4 + 3] >= thr) { label[q] = id; stack[sp++] = q }
+              }
+            }
+            if (!best || n > best.n) best = { n, l, r }
+          }
+          return best
+        }
         for (const p of poses) {
           const a = anim(p), from = a.from || 0, to = a.to ?? (a.frames ?? SHEET.frames) - 1, fps = a.fps || SHEET.fps
           const src = await new Promise(res => loadVideo(a.urls[0], res, () => res(null)))
@@ -84,16 +108,14 @@ function manifest() {
           for (let f = from; f <= to; f++) {
             v.currentTime = (f + .02) / fps
             await new Promise(res => v.addEventListener('seeked', res, { once: true }))
-            ctx.clearRect(0, 0, SHEET.w, SHEET.h); ctx.drawImage(v, 0, 0)
-            const d = ctx.getImageData(0, 0, SHEET.w, SHEET.h).data
-            let l = SHEET.w, r = -1
-            for (let y = 0; y < SHEET.h; y++) for (let x = 0; x < SHEET.w; x++) if (d[(y * SHEET.w + x) * 4 + 3] >= thr) { if (x < l) l = x; if (x > r) r = x }
-            if (r >= 0) { left = Math.max(left, SHEET.centerX - l); right = Math.max(right, r + 1 - SHEET.centerX) }
+            ctx.clearRect(0, 0, W, H); ctx.drawImage(v, 0, 0)
+            const b = bodyExtent(ctx.getImageData(0, 0, W, H).data)
+            if (b) { left = Math.max(left, SHEET.centerX - b.l); right = Math.max(right, b.r + 1 - SHEET.centerX) }
           }
           out[p] = { left, right, frames: to - from + 1 }
         }
         return out
-      }, { poses, thr: ALPHA_VISIBLE })
+      }, { poses, thr: BODY_ALPHA })
     } finally { await mb.close() }
   }
 
@@ -160,7 +182,7 @@ function manifest() {
     // ---- 5. 7 个子代理：6 个小角色（左 3 右 3）+「+1」；每个有自己的 <video>；位置不压主角和别的小角色 ----
     {
       const page = await boot({ deviceScaleFactor: 2 })
-      const subs = ['reading', 'writing', 'searching', 'running', 'thinking', 'asking', 'delegating'].map((p, i) => ({ id: 's' + i, pose: p }))
+      const subs = ['reading', 'writing', 'searching', 'running', 'delegating', 'asking', 'thinking'].map((p, i) => ({ id: 's' + i, pose: p }))
       await feed(page, [sess('A', 'thinking', 'focused', { subs })])
       await page.waitForFunction(() => Minis.state().length === 6 && document.querySelectorAll('.mini video.on').length === 6, null, { timeout: 8000 })
       const st = await page.evaluate(() => ({ state: Minis.state(), more: $('minimore').textContent, on: $('minimore').classList.contains('on'),
@@ -169,7 +191,12 @@ function manifest() {
       assert.equal(st.state.filter(x => x.side === 'right').length, 3)
       assert.equal(st.more, '+1'); assert.ok(st.on)
       assert.equal(st.videos, 6, 'one <video> per mini')
-      assert.deepEqual(st.state.map(x => x.pose), ['reading', 'writing', 'searching', 'running', 'thinking', 'asking'])
+      assert.deepEqual(st.state.map(x => x.pose), ['reading', 'writing', 'searching', 'running', 'delegating', 'asking'])
+      // 小角色自己又派出子代理（delegating）：和主角一样播 busy，不播派活原片；其余姿态播同名片子
+      const clips = await page.evaluate(() => Minis.state().map(x => document.querySelector('.mini[data-id="' + x.id + '"]').dataset.clip))
+      assert.deepEqual(clips, ['reading', 'writing', 'searching', 'running', 'busy', 'asking'], 'a delegating mini plays the busy clip, never the 派活 clip')
+      const busyUrl = await page.evaluate(() => decodeURIComponent(anim('busy').urls[0]))
+      assert.ok(busyUrl.includes('忙碌-左右看') && !busyUrl.includes('派活'), `the busy clip is 忙碌-左右看: ${busyUrl}`)
       // 视频真的在播
       const t0 = await page.evaluate(() => [...document.querySelectorAll('.mini video')].map(v => v.currentTime))
       await sleep(700)
@@ -192,25 +219,25 @@ function manifest() {
         assert.ok(Math.abs((xs[1] - xs[0]) - (xs[2] - xs[1])) <= 1, `even spacing within a side: ${xs}`)
       }
       for (const n of g.minis) assert.ok(!overlap(g.more, n), `"+N" must not overlap a mini: ${JSON.stringify(g.more)} vs ${JSON.stringify(n)}`)
-      // 间距：小角色每个姿态的片子里看得见的最远一帧（含光点）互相不碰、不碰主角「忙碌」片子里最远的一帧，都在窗口里
-      const MINI_POSES = ['reading', 'writing', 'searching', 'running', 'thinking', 'asking', 'happy']
-      const reach = await measureReach([...MINI_POSES, 'busy'])
+      // 间距只按人身算（外围的闪光、光晕允许交叠）：小角色每个姿态（含 delegating 播的 busy）的人身最远一帧，相邻两个互相不碰、不碰主角「忙碌」片子里人身最远的一帧，离窗口边缘至少 MARGIN
+      const MINI_POSES = ['reading', 'writing', 'searching', 'running', 'thinking', 'asking', 'happy', 'busy']
+      const reach = await measureBodies(MINI_POSES)
       const worstL = Math.max(...MINI_POSES.map(p => reach[p].left)), worstR = Math.max(...MINI_POSES.map(p => reach[p].right))
-      console.log(`reach (source px, alpha >= ${ALPHA_VISIBLE}, left/right): ${MINI_POSES.map(p => `${p} ${reach[p].left}/${reach[p].right}`).join(', ')}; main busy ${reach.busy.left}/${reach.busy.right}; worst mini ${worstL}/${worstR}`)
-      const GAP = 4, HEM_GAP = 6
+      console.log(`body reach (source px, largest connected blob of alpha >= ${BODY_ALPHA}, left/right of the centre line): ${MINI_POSES.map(p => `${p} ${reach[p].left}/${reach[p].right}`).join(', ')}; worst mini ${worstL}/${worstR}`)
+      const GAP = 4, HEM_GAP = 6, MARGIN = 3
       const leftSide = g.minis.filter(n => n.cx < g.mainCx).sort((p, q) => p.cx - q.cx), rightSide = g.minis.filter(n => n.cx > g.mainCx).sort((p, q) => p.cx - q.cx)
       for (const xs of [leftSide, rightSide]) {
         for (let i = 1; i < xs.length; i++) {
           const gap = (xs[i].cx - worstL * xs[i].S) - (xs[i - 1].cx + worstR * xs[i - 1].S)   // 里面一个的左边缘 - 外面一个的右边缘（排序后 i 比 i-1 更靠右）
-          assert.ok(gap >= GAP, `adjacent minis' visible silhouettes must stay ${GAP} px apart in every frame: gap ${gap.toFixed(1)} (worst reach left ${worstL}, right ${worstR} source px)`)
+          assert.ok(gap >= GAP, `adjacent minis' bodies must stay ${GAP} px apart in every frame: gap ${gap.toFixed(1)} (worst reach left ${worstL}, right ${worstR} source px)`)
         }
-        for (const n of xs) assert.ok(n.cx - worstL * n.S >= 0 && n.cx + worstR * n.S <= g.vw, `mini silhouette inside the window: cx ${n.cx}, vw ${g.vw}`)
+        for (const n of xs) assert.ok(n.cx - worstL * n.S >= MARGIN && n.cx + worstR * n.S <= g.vw - MARGIN, `mini body at least ${MARGIN} px inside the window: cx ${n.cx}, vw ${g.vw}`)
       }
       const innerL = leftSide[2], innerR = rightSide[0]
-      const hemL = g.mainCx - reach.busy.left * g.mainS, hemR = g.mainCx + reach.busy.right * g.mainS   // 主角「忙碌」片子最远的一帧
+      const hemL = g.mainCx - reach.busy.left * g.mainS, hemR = g.mainCx + reach.busy.right * g.mainS   // 主角「忙碌」片子人身最远的一帧
       const clearL = hemL - (innerL.cx + worstR * innerL.S), clearR = (innerR.cx - worstL * innerR.S) - hemR
-      assert.ok(clearL >= HEM_GAP, `left inner mini must stay ${HEM_GAP} px clear of the main's busy-loop hem: ${clearL.toFixed(1)}`)
-      assert.ok(clearR >= HEM_GAP, `right inner mini must stay ${HEM_GAP} px clear of the main's busy-loop hem: ${clearR.toFixed(1)}`)
+      assert.ok(clearL >= HEM_GAP, `left inner mini body must stay ${HEM_GAP} px clear of the main's busy-loop body: ${clearL.toFixed(1)}`)
+      assert.ok(clearR >= HEM_GAP, `right inner mini body must stay ${HEM_GAP} px clear of the main's busy-loop body: ${clearR.toFixed(1)}`)
       await page.screenshot({ path: path.join(previewDir, 'minis-7.png') })
       // 第 7 个等有位置再补上：一个 done 播完走了，+1 变成小角色
       await feed(page, [sess('A', 'thinking', 'focused', { subs: subs.map((s, i) => i === 0 ? { ...s, done: true } : s) })])
@@ -318,6 +345,6 @@ function manifest() {
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-4minis-2cards.png', 'minis-7.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
-    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, legacy multi without focus data. Screenshots: ${previewDir}`)
+    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini bodies spaced, mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, legacy multi without focus data. Screenshots: ${previewDir}`)
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })
