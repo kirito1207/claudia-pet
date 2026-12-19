@@ -47,10 +47,11 @@ function manifest() {
   const mainClip = page => page.evaluate(() => (sheet?.url ? decodeURIComponent(sheet.url).split('/').pop().replace(/\.[^.]+$/, '') : null))
   const waitPose = (page, p, timeout = 10000) => page.waitForFunction(p => pose === p, p, { timeout })
   const sess = (sid, pose, focus, extra = {}) => ({ sid, pose, focus, ...extra })
-  // 用户的示意图（mockup，1184×764 = 592×382 画布 2 倍）量下来的像素：主角头发顶到鞋底 361，小角色头发顶到鞋底约 103（102–104），
-  // 每侧三个小角色的中心离中线（592）左右取平均 118.5 / 209 / 298（左 131 / 222 / 309.5，右 106 / 196 / 286），主角裙摆最宽处约 178 宽（487–665）。
+  // 用户的示意图（白底，1035×588）量下来的像素：主角头发顶到鞋底 359（y 170–528），小角色头发顶到鞋底约 170（y 358–527），
+  // 每侧三个小角色的鞋底中点离主角鞋底中点（x 511.5）左右取平均 133 / 282 / 426（左 133.5 / 282.5 / 420.5，右 132.5 / 281.5 / 431.5；最外一个左右差 11，右边的更远），
+  // 主角裙摆的边在 x 450 和 588（离鞋底中点 左 61.5、右 76.5）；相邻两个小角色的人身互相叠 36–52。
   // 一律按「占主角高度的比例」比，示意图的截图倍数不影响
-  const MOCK = { mainH: 361, miniH: 103, offsets: [118.5, 209, 298], hemHalf: 89 }
+  const MOCK = { mainH: 359, miniH: 170, offsets: [133, 282, 426], hemLeft: 61.5, hemRight: 76.5 }
   const TOL = .05
   // 窗口像素下的几何：小角色的人身（不含透明边）、主角的脚底和头顶区、小卡片、「+N」
   const geometry = page => page.evaluate(() => {
@@ -225,9 +226,9 @@ function manifest() {
       const reach = await measureBodies(MINI_POSES)
       const worstL = Math.max(...MINI_POSES.map(p => reach[p].left)), worstR = Math.max(...MINI_POSES.map(p => reach[p].right))
       console.log(`body reach (source px, largest connected blob of alpha >= ${BODY_ALPHA}, left/right of the centre line): ${MINI_POSES.map(p => `${p} ${reach[p].left}/${reach[p].right}`).join(', ')}; worst mini ${worstL}/${worstR}`)
-      const hemHalf = MOCK.hemHalf / MOCK.mainH * g.mainH
-      assert.ok(leftSide[0].cx + worstR * leftSide[0].S > g.mainCx - hemHalf, 'left inner mini overlaps the main skirt hem')
-      assert.ok(rightSide[0].cx - worstL * rightSide[0].S < g.mainCx + hemHalf, 'right inner mini overlaps the main skirt hem')
+      const hemLeft = MOCK.hemLeft / MOCK.mainH * g.mainH, hemRight = MOCK.hemRight / MOCK.mainH * g.mainH
+      assert.ok(leftSide[0].cx + worstR * leftSide[0].S > g.mainCx - hemLeft, 'left inner mini overlaps the main skirt hem')
+      assert.ok(rightSide[0].cx - worstL * rightSide[0].S < g.mainCx + hemRight, 'right inner mini overlaps the main skirt hem')
       // 离窗口边缘至少 MARGIN（人身最远一帧）
       const MARGIN = 3
       for (const n of g.minis) assert.ok(n.cx - worstL * n.S >= MARGIN && n.cx + worstR * n.S <= g.vw - MARGIN, `mini body at least ${MARGIN} px inside the window: cx ${n.cx}, vw ${g.vw}`)
@@ -235,14 +236,14 @@ function manifest() {
       const front = await page.evaluate(() => { const o = $('minis').compareDocumentPosition($('impact')); return !!(o & Node.DOCUMENT_POSITION_PRECEDING) })
       assert.ok(front, 'minis are drawn in front of the main character')
       await page.screenshot({ path: path.join(previewDir, 'minis-7.png') })
-      // 和示意图同一个构图：画布 592×382（2 倍）、绿底、气泡「一本一本来......」、主角 + 6 个小角色 + 「+1」，存下来和示意图对比
-      const cmp = await boot({ deviceScaleFactor: 2, viewport: { width: 592, height: 382 } })
-      await cmp.addStyleTag({ content: 'html, body { background: #1aff00 !important; }' })
-      await feed(cmp, [sess('A', 'thinking', 'focused', { subs })])
+      // 和示意图同一个构图：默认画布（2 倍）、白底、气泡「两边都在看，稍等我一下 ~」、主角忙碌 + 6 个小角色，存下来和示意图对比
+      const cmp = await boot({ deviceScaleFactor: 2, viewport: { width: BASE.w, height: BASE.h } })
+      await cmp.addStyleTag({ content: 'html, body { background: #fff !important; }' })
+      await feed(cmp, [sess('A', 'thinking', 'focused', { subs: subs.slice(0, 6) })])
       await cmp.waitForFunction(() => Minis.state().length === 6 && document.querySelectorAll('.mini video.on').length === 6, null, { timeout: 8000 })
-      await cmp.evaluate(() => say('一本一本来......'))
+      await cmp.evaluate(() => say('两边都在看，稍等我一下 ~'))
       await sleep(1500)
-      await cmp.screenshot({ path: path.join(previewDir, 'mockup-compare.png') })
+      await cmp.screenshot({ path: path.join(previewDir, 'mockup-compare-2.png') })
       await cmp.close()
       // 第 7 个等有位置再补上：一个 done 播完走了，+1 变成小角色
       await feed(page, [sess('A', 'thinking', 'focused', { subs: subs.map((s, i) => i === 0 ? { ...s, done: true } : s) })])
@@ -393,7 +394,7 @@ function manifest() {
     }
 
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
-    for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
+    for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare-2.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
     console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
