@@ -77,7 +77,7 @@ namespace Claudia
                         case "textLinked": Store.Settings["textLinked"] = !(value is bool lb) || lb; Store.SaveSettings(); ApplySizes(); break;
                         case "showName": Store.Settings["showName"] = on; Store.SaveSettings(); Js($"setShowName({(on ? "true" : "false")})"); break;
                         case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;
-                        case "language": if (value is string lg) SetApp("language", lg); break;   // 共用设置：所有桌宠一起换   // 共用设置：负责人重新注册
+                        case "language": if (value is string lg) SetApp("language", lg); break;   // 共用设置：所有桌宠一起换
                         case "quotaStyle":
                             if (value is string qs && (qs == "text" || qs == "bars" || qs == "off")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
                             break;

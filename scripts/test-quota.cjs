@@ -19,9 +19,9 @@ const staleRe = new RegExp(esc(T('quota.ageHours', { n: '@@' })).replace('@@', '
 const resetsRe = when => esc(T('quota.resets', { when: '@@' })).replace('@@', when);
 
 const now = 1_800_000_000;
-// What the plugin writes now: structured numbers and a kind per window, no text.
+// Structured format: numbers and a kind per window, no text (what the plugin writes).
 const sample = { low: false, bars: [{ kind: 'five_hour', left: .93, reset: now + 14000 }, { kind: 'seven_day', left: .36, reset: now + 7200 }] };
-// What an older plugin wrote: Chinese labels and a text line (a session that was already open keeps sending it).
+// Legacy format: Chinese labels and a text line (an older plugin writes it; a session that was already open keeps sending it).
 const legacy = {
   text: '5小时 剩余 93% ｜ 本周 剩余 36% · 06:00 重置', low: false,
   bars: [{ label: '5小时', left: .93, reset: now + 14000 }, { label: '本周', left: .36, reset: now + 7200 }],

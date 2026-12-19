@@ -79,7 +79,7 @@ Wayland 下普通程序看不到别的窗口在哪，桌宠自己找不到 Claud
 
 - 文字都在 `web/i18n/<语言>.json`（Windows 版、网页、Linux 外壳读同一份）；缺的键先用 `zh-CN` 的，再缺就显示键名。台词在 `characters/<角色>/lines.<语言>.json`。
 - 跟随系统时看 `LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE`（第一个不空的）：`zh_TW`、`zh_HK`、`zh_MO`、`zh_Hant*` 用繁體中文，其他 `zh*` 用简体中文，其余（含 `C`、`POSIX`）用 English。
-- `claudia-pet --connect` 之类命令行的提示也按这个语言；日志（`~/.claudia/linux.log`）一律是中文。
+- `claudia-pet --connect` 之类命令行的提示也按这个语言；日志（`~/.claudia/linux.log`）的固定句子是中文，接入、断开的结果这类提示原文照录，所以跟着当前界面语言。
 - `install.sh`、`uninstall.sh` 读不到程序设置，只按上面的环境变量选提示语言。
 - 动作菜单的分组和每组的动作在 `web/action-groups.json`，名字是语言文件里的 `menu.group.*`、`menu.action.*`；没有名字的动作显示它自己的编号。
 - 加新文字：在 `zh-CN.json` 里加键，再运行 `node scripts/sync-locales.cjs` 补齐另外两种语言（先用 `zh-CN` 的字顶着，文件里带 `_todo`）；`node scripts/check-i18n.cjs` 检查有没有漏掉写死在代码里的中文。

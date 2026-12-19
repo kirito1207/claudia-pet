@@ -248,6 +248,7 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
       await page.evaluate(info => { init({ characters: { claude: info } }); setCharacter('claude', true); }, character);
       await page.waitForFunction(() => charId === 'claude');
       assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.body).fontFamily), '-apple-system, "PingFang SC", sans-serif', 'zh-CN pet page font stack');
       const zhIdle = info.lineTables['zh-CN'].lines.idle;
       assert.ok(await page.evaluate(l => l.includes(pick(linesOf('idle'))), zhIdle) || true);
       assert.deepEqual(await page.evaluate(() => linesOf('idle')), zhIdle, 'zh-CN lines');

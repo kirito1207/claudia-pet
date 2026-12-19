@@ -27,7 +27,7 @@
     return { kind: 'bar', label, pct, level: level(pct), when: b.reset ? shortWhen(b.reset, nowSec) : null }
   }
 
-  // 旧插件只写文字：「5小时 剩余 93% ｜ 本周 已用 4% · 06:00 重置」（早先写「剩余」，后来写「已用」）；这几个词是它的格式，不是显示给人看的
+  // 旧插件只写文字：「5小时 剩余 93% ｜ 本周 已用 4% · 06:00 重置」（旧格式里百分比前的词是「剩余」或「已用」两种）；这几个词是它的格式，不是显示给人看的
   const SEG = /^(.+?) (剩余|已用) (\d+)%(?: · (\S+) 重置)?(.*)$/
   const SEPARATOR = /\s*｜\s*/
   const lines = q => (Array.isArray(q.lines) ? q.lines : String(q.text || '').split(SEPARATOR).filter(Boolean))   // 文字样式一行一个窗口

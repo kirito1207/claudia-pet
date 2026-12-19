@@ -15,7 +15,15 @@ Date.now = () => clock;
 (async () => {
   const file = process.argv[2] || path.join(__dirname, '../plugin/hooks/register.ts');
   const source = stripTypeScriptTypes(fs.readFileSync(file, 'utf8'));
-  const { register } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const { register } = mod;
+  // quotaOf: structured bars (kind, left = 1 - used, reset in seconds), no text; the busiest window decides `low`
+  const reset = '2027-01-15T08:00:00Z', resetSec = Date.parse(reset) / 1000;
+  assert.deepEqual(mod.quotaOf([{ kind: 'five_hour', percentUsed: 7.4, resetsAt: reset }, { kind: 'seven_day', percentUsed: 64 }, { kind: 'other', percentUsed: 99 }]),
+    { low: false, bars: [{ kind: 'five_hour', left: .93, reset: resetSec }, { kind: 'seven_day', left: .36 }] });
+  assert.deepEqual(mod.quotaOf([{ kind: 'spend_limit', percentUsed: 100 }, { kind: 'five_hour', percentUsed: 90.4 }]), { low: true, bars: [{ kind: 'spend_limit', left: 0 }, { kind: 'five_hour', left: .1 }] });
+  assert.equal(mod.quotaOf([]), null); assert.equal(mod.quotaOf([{ kind: 'other', percentUsed: 5 }]), null);
+  assert.deepEqual(mod.NO_QUOTA, { low: false, bars: [] });
   const handlers = {};
   register((name, ...rest) => { handlers[name] = rest.at(-1); });
 
