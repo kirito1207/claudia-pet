@@ -73,6 +73,17 @@ Wayland 下普通程序看不到别的窗口在哪，桌宠自己找不到 Claud
 | 「仅在 Claude 不在前台时通知」 | GNOME 扩展报告 Claude 主窗口在前台时不发通知；没有焦点数据时照常通知 |
 | 拖动轨迹 | 每帧（16 毫秒）读一次鼠标位置交给网页（Windows 版读系统鼠标历史） |
 
+## 界面语言
+
+支持简体中文（`zh-CN`）、繁體中文（`zh-TW`）和 English（`en`）。右键「设置…」→「通用」里选「语言」，默认「跟随系统」；选择存在共用设置 `~/.claudia/app.json` 的 `language`（`auto`、`zh-CN`、`zh-TW`、`en`），所有桌宠一起换，菜单、通知、设置窗口标题和桌宠头顶的话马上跟着换。
+
+- 文字都在 `web/i18n/<语言>.json`（Windows 版、网页、Linux 外壳读同一份）；缺的键先用 `zh-CN` 的，再缺就显示键名。台词在 `characters/<角色>/lines.<语言>.json`。
+- 跟随系统时看 `LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE`（第一个不空的）：`zh_TW`、`zh_HK`、`zh_MO`、`zh_Hant*` 用繁體中文，其他 `zh*` 用简体中文，其余（含 `C`、`POSIX`）用 English。
+- `claudia-pet --connect` 之类命令行的提示也按这个语言；日志（`~/.claudia/linux.log`）一律是中文。
+- `install.sh`、`uninstall.sh` 读不到程序设置，只按上面的环境变量选提示语言。
+- 动作菜单的分组和每组的动作在 `web/action-groups.json`，名字是语言文件里的 `menu.group.*`、`menu.action.*`；没有名字的动作显示它自己的编号。
+- 加新文字：在 `zh-CN.json` 里加键，再运行 `node scripts/sync-locales.cjs` 补齐另外两种语言（先用 `zh-CN` 的字顶着，文件里带 `_todo`）；`node scripts/check-i18n.cjs` 检查有没有漏掉写死在代码里的中文。
+
 ## 命令行
 
 ```text
@@ -98,4 +109,5 @@ claudia-pet --connect [plugin|mcp|gnome|all]、--disconnect [...]
 | `claudia/xwin.py` | 前台窗口是否全屏（全屏时让开）、直接问 X 服务器鼠标位置和按键 |
 | `claudia/claude_window.py` | `Pet.Follow.cs` 里找 Claude 窗口那部分：收 GNOME 扩展报来的状态 |
 | `gnome-extension/` | GNOME Shell 扩展：盯着 Claude 的窗口，在 D-Bus 上广播 |
-| `claudia/actions.py` | `Pet.Menu.cs` 里的动作分组和中文名（两边要一起改） |
+| `claudia/actions.py` | `Pet.Menu.cs` 里的动作菜单：读 `web/action-groups.json` 和语言文件，两边共用 |
+| `claudia/i18n.py` | `Loc.cs`：界面语言、语言文件的读取和 `t()` |
