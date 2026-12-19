@@ -5,6 +5,15 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
+const Appearance = require('../web/appearance.js');
+// 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
+assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
+assert.deepEqual(Appearance.resolve({ bubbleBg: 'red', bubbleBgOpacity: 1.01, nameText: '#12345', nameTextOpacity: -0.1 }), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: 7, bubbleBgOpacity: '.5', bubbleText: null, bubbleTextOpacity: NaN, textHalo: 'no' }), Appearance.DEFAULTS);
+assert.equal(Appearance.DEFAULTS.textHalo, true);
+assert.equal(Appearance.resolve({ textHalo: false }).textHalo, false);
+assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
@@ -69,6 +78,52 @@ const root = path.resolve(__dirname, '..');
       }
       await page.screenshot({path:path.join(root,`build/${tab}-settings.png`),fullPage:true});
     }
+    // 额度显示：文字 / 额度条 / 关闭；没存过 = 文字
+    await page.evaluate(() => showTab('look'));
+    const quotaOn = () => page.evaluate(() => [...$('quotaStyle').children].filter(b => b.classList.contains('on')).map(b => b.dataset.v));
+    assert.deepEqual(await quotaOn(), ['text']);
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#quotaStyle [data-v="off"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'quotaStyle', value: 'off' }]);
+    await page.evaluate(s => setState({ ...s, quotaStyle: 'off' }), state);
+    assert.deepEqual(await quotaOn(), ['off']);
+    // 颜色与透明度：没存过 = 以前的样子；改颜色、拖滑块、还原都交给外壳
+    await page.evaluate(() => showTab('look'));
+    const colorRow = key => page.locator(`.color-ctl[data-color="${key}"]`);
+    const colorRead = async key => ({ color: await colorRow(key).locator('input[type=color]').inputValue(), opacity: await colorRow(key).locator('input[type=range]').inputValue(),
+      label: await colorRow(key).locator('output').textContent(), canReset: await colorRow(key).locator('button').isEnabled() });
+    const sent = () => page.evaluate(() => messages.splice(0));
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: '#336699', bubbleBgOpacity: .4 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#336699', opacity: '40', label: '40%', canReset: true });
+    await sent();
+    await colorRow('bubbleBg').locator('input[type=color]').fill('#ff0000');
+    await colorRow('bubbleBg').locator('input[type=range]').fill('30');
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ff0000' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .3 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ff0000', opacity: '30', label: '30%', canReset: true });
+    await colorRow('bubbleBg').locator('button').click();
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ffffff' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .95 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    // 三组颜色共用同一个控件：每一组各管自己的两个键，默认值各是以前的样子
+    assert.equal(await page.locator('.color-ctl').count(), 3);
+    assert.deepEqual(await colorRead('bubbleText'), { color: '#4a2418', opacity: '100', label: '100%', canReset: false });
+    assert.deepEqual(await colorRead('nameText'), { color: '#6b4a3a', opacity: '100', label: '100%', canReset: false });
+    await colorRow('nameText').locator('input[type=color]').fill('#204060');
+    await colorRow('bubbleText').locator('input[type=range]').fill('60');
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'nameText', value: '#204060' }, { cmd: 'set', key: 'bubbleTextOpacity', value: .6 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'one group does not move another');
+    // 文字白边开关：缺项 = 开；关掉交给外壳；状态里是关就显示关
+    const haloSwitch = page.locator('input[data-appearance="textHalo"]');
+    assert.equal(await haloSwitch.isChecked(), true);
+    await sent();
+    await haloSwitch.evaluate(el => el.click());
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textHalo', value: false }]);
+    await page.evaluate(s => setState({ ...s, appearance: { textHalo: false } }), state);
+    assert.equal(await haloSwitch.isChecked(), false);
+    await page.evaluate(s => setState({ ...s }), state);
+    assert.equal(await haloSwitch.isChecked(), true);
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.key === 'idleFrequency' && m.value === 'lively')));
@@ -223,6 +278,40 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await page.evaluate(()=>clickSequence.busy),true,'Q bounce must ignore the system reduced-motion flag (Linux desktops without animations report it)');
     await page.waitForFunction(()=>!clickSequence.busy);
     await page.waitForFunction(() => active.naturalWidth > 0);
+    // 外观设置：不设 = 以前的样子（下面几个数是改动前的页面量出来的）；设了就变；透明度走颜色的 alpha，不动显示 / 隐藏用的 opacity
+    await page.evaluate(() => { say('外观测试'); });
+    await page.waitForTimeout(350);
+    const bubbleLook = () => page.evaluate(() => { const cs = getComputedStyle($('bubble'));
+      return { bg: cs.backgroundColor, border: cs.borderTopColor, opacity: cs.opacity, inline: $('bubble').style.opacity }; });
+    const bubbleToday = { bg: 'rgba(255, 255, 255, 0.95)', border: await page.evaluate(() => getComputedStyle($('bubble')).borderTopColor), opacity: '1', inline: '' };
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'bubble before any setAppearance');
+    await page.evaluate(() => setAppearance({}));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'setAppearance({}) is the default');
+    await page.evaluate(() => setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }));
+    assert.deepEqual(await bubbleLook(), { ...bubbleToday, bg: 'rgba(16, 32, 48, 0.5)' }, 'bubble colour and opacity; border stays the accent colour');
+    await page.evaluate(() => setAppearance({ bubbleBgOpacity: 0 }));
+    assert.equal((await bubbleLook()).bg, 'rgba(255, 255, 255, 0)');
+    await page.evaluate(() => setAppearance({ bubbleBg: 'red', bubbleBgOpacity: 2 }));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'invalid values fall back to the default');
+    await page.evaluate(() => { setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }); say(''); });
+    await page.waitForTimeout(350);
+    assert.equal((await bubbleLook()).opacity, '0', 'hiding the bubble still works with a custom background');
+    await page.evaluate(() => { setAppearance({}); say('外观测试'); });
+    await page.waitForTimeout(350);
+    // 气泡文字、名字+额度文字：默认、设值、颜色和透明度分开管；名牌和额度永远同色同透明度
+    const textLook = () => page.evaluate(() => { const g = id => { const cs = getComputedStyle($(id)); return [cs.color, cs.opacity] };
+      return { bubble: g('bubble'), caption: g('caption'), quota: g('quota') }; });
+    const textToday = { bubble: ['rgb(74, 36, 24)', '1'], caption: ['rgb(107, 74, 58)', '1'], quota: ['rgb(107, 74, 58)', '1'] };
+    assert.deepEqual(await textLook(), textToday, 'text colours before any setAppearance');
+    await page.evaluate(() => setAppearance({}));
+    assert.deepEqual(await textLook(), textToday, 'setAppearance({}) keeps the text colours');
+    await page.evaluate(() => setAppearance({ bubbleText: '#112233', bubbleTextOpacity: .6 }));
+    assert.deepEqual(await textLook(), { ...textToday, bubble: ['rgba(17, 34, 51, 0.6)', '1'] }, 'bubble text colour is the colour alpha, not the opacity property');
+    await page.evaluate(() => setAppearance({ nameText: '#204060', nameTextOpacity: .5 }));
+    assert.deepEqual(await textLook(), { ...textToday, caption: ['rgb(32, 64, 96)', '0.5'], quota: ['rgb(32, 64, 96)', '0.5'] }, 'name and quota share one colour and one opacity');
+    await page.evaluate(() => setAppearance({ nameText: 'blue', bubbleTextOpacity: 3 }));
+    assert.deepEqual(await textLook(), textToday, 'invalid values fall back to the default');
+    await page.evaluate(() => setAppearance({}));
     assert.equal(await page.evaluate(() => typeof setTucked), 'undefined');
     assert.deepEqual(errors, []);
     console.log('PASS: settings layout, quota isolation, motion clarity and real browser rAF horizontal fling');

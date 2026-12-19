@@ -17,7 +17,7 @@ namespace Claudia
             {
                 ["version"] = Store.Version + " Windows", ["platform"] = "windows", ["appVersion"] = Store.Version,
                 ["size"] = Scale, ["textSize"] = TextScale, ["textLinked"] = TextLinked, ["showName"] = ShowName,
-                ["aura"] = AuraMode, ["quotaStyle"] = QuotaStyle,
+                ["aura"] = AuraMode, ["quotaStyle"] = QuotaStyle, ["appearance"] = Appearance.Stored(Store.Settings),
                 ["clickBounce"] = SettingOn("clickBounce"), ["tumbleActions"] = SettingOn("tumbleActions"), ["idleEnabled"] = SettingOn("idleEnabled"), ["idleFrequency"] = IdleFrequency,
                 ["notifyResults"] = Store.AppOn("notifyResults"), ["notifyWaiting"] = Store.AppOn("notifyWaiting"), ["notifyBackgroundOnly"] = Store.AppOn("notifyBackgroundOnly"),
                 ["physicsEnabled"] = PhysicsEnabled, ["ceilingBounce"] = CeilingBounce,
@@ -78,7 +78,7 @@ namespace Claudia
                         case "showName": Store.Settings["showName"] = on; Store.SaveSettings(); Js($"setShowName({(on ? "true" : "false")})"); break;
                         case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;   // 共用设置：负责人重新注册
                         case "quotaStyle":
-                            if (value is string qs && (qs == "text" || qs == "bars")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
+                            if (value is string qs && (qs == "text" || qs == "bars" || qs == "off")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
                             break;
                         case "runMode":   // 所有几只共用（Store.SetStandalone），别的那几只一秒内跟上
                             if (value is string rm && (rm == "claude" || rm == "standalone")) { Store.SetStandalone(rm == "standalone"); CheckRunMode(); }
@@ -88,6 +88,10 @@ namespace Claudia
                         case "aura":
                             if (value is string m && (m == "auto" || m == "on" || m == "off")) { Store.Settings["auraMode"] = m; Store.SaveSettings(); Js($"setAuraMode({Q(m)})"); }
                             break;
+                        default:   // 外观：颜色、透明度、白边（Appearance.cs）。同滑块：只改内存、文件停下再写，这一页自己已经显示了新值，不用整页重推
+                            if (!Appearance.IsKey(key)) break;
+                            if (Appearance.Accepts(key, value)) { Store.Settings[key] = value; Store.SaveSettingsSoon(); Js($"setAppearance({Store.Json.Serialize(Appearance.Stored(Store.Settings))})"); }
+                            return;
                     }
                     break;
                 case "resetPhysics":
