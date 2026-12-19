@@ -72,6 +72,30 @@ namespace Claudia
             }
             Console.WriteLine("PASS: real DirectHost handoff preserves position and skips stale and duplicate window moves");
         }
+        // The right-click action menu is built from the character folder: an animation marked "hidden": true must not be listed, the same entry without it must be.
+        public static void TestActionMenu(string id)
+        {
+            var dir = Path.Combine(Store.Characters, id);
+            Directory.CreateDirectory(Path.Combine(dir, "anim"));
+            File.WriteAllText(Path.Combine(dir, "anim", "sheet.webm"), "x");
+            Func<bool, List<string>> labels = hidden =>
+            {
+                var delegating = hidden ? "{\"sheets\":[\"sheet\"],\"hidden\":true}" : "{\"sheets\":[\"sheet\"]}";
+                File.WriteAllText(Path.Combine(dir, "character.json"), "{\"animations\":{\"delegating\":" + delegating + ",\"busy\":{\"sheets\":[\"sheet\"]}}}");
+                var menu = new Pet(null) { current = id }.BuildActionMenu((text, click, check) => new System.Windows.Forms.ToolStripMenuItem(text));
+                var found = new List<string>();
+                Action<System.Windows.Forms.ToolStripItemCollection> walk = null;
+                walk = items => { foreach (System.Windows.Forms.ToolStripMenuItem m in items) { found.Add(m.Text); walk(m.DropDownItems); } };
+                if (menu != null) walk(menu.DropDownItems);
+                return found;
+            };
+            var withHidden = labels(true);
+            Check(withHidden.Contains("忙碌") && !withHidden.Contains("派活"), "A hidden animation was listed in the action menu: " + string.Join(",", withHidden));
+            var withoutHidden = labels(false);
+            Check(withoutHidden.Contains("忙碌") && withoutHidden.Contains("派活"), "The control entry without hidden was not listed: " + string.Join(",", withoutHidden));
+            Directory.Delete(dir, true);
+            Console.WriteLine("PASS: an animation marked hidden is left out of the right-click action menu, the same entry without it is listed");
+        }
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
     static class MotionHandoffRunner
@@ -514,7 +538,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

@@ -391,6 +391,7 @@ function manifest() {
       await noPaiHuo(late, 'delegating with focus, subagents arriving late')
       await late.close()
       assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8').replace(/^﻿/, '')).animations.delegating.hidden, true, 'the 派活 clip is kept but hidden from the action menu')
+      assert.deepEqual(fs.readdirSync(dir).filter(f => /^delegating[-.]/.test(f)), [], 'no static delegating sprite: the action menu lists poses from sprite file names too')
     }
 
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----

@@ -419,7 +419,7 @@ function stopFlip() {
 }
 function startFlip(p, seq, instant) {
   // 系统要求减少动画时也照样翻页，和精灵图动画一样（2026-11-18 用户定：有动画的姿态一律播）。
-  // 2026-11-23 发现：Linux 桌面关了 GTK 动画（xsettings Gtk/EnableAnimations 0）时 WebKitGTK 报「减少动画」，派活只停在第一张
+  // 2026-11-23 发现：Linux 桌面关了 GTK 动画（xsettings Gtk/EnableAnimations 0）时 WebKitGTK 报「减少动画」，翻页动画只停在第一张
   if (seq.steps.length < 2) { showImage(seq.steps[0][0], instant); return }
   for (const [url] of seq.steps.slice(1)) new Image().src = url   // 先把后面几帧载进缓存，到点就能切
   document.documentElement.classList.add('flipping')   // 第一帧也硬切：从上一个姿态直接换过来（撞上 / 着地的那一下）
@@ -793,20 +793,15 @@ let exiting = null, exitTimer = null, exitedFrom = null   // exiting：{ pose, n
 const WAKE_RATE = 2
 function leaveVia(next, target = null, rate = 1) {
   const a = anim(pose)
-  if (menuThrough === pose) { menuThrough = null; return false }   // 菜单点播的整段被 Claude 的新状态打断：直接切过去，不演收尾（2026-11-26 用户定）
   if (!a?.exit || exiting || exitedFrom === pose || (target && a.exit.except?.includes(target))) return false
   if (document.documentElement.classList.contains('moving') || tumble || multi || farewellLine !== null) return false
   // exit.continue：不跳到 exit.from，从正在播的那一帧一直正着播到收尾结束（循环段播完这一轮、再接视频里原本的后半段），不跳帧、不倒放。
   // 用在循环段两头和收尾对不上的动作上（2026-11-23 有事问你：Wan 出片后半段整体偏了，跳过去会闪一下）。睡觉不用：点醒要马上醒
   const s = sheet, to = a.exit.to ?? (a.frames ?? SHEET.frames) - 1, p = pose
-  let from = a.exit.continue && s?.img && s.url && a.urls.includes(s.url) && s.frame < a.exit.from ? s.frame : a.exit.from
-  // exit.jump：循环段第 cycle[0] 帧起每一帧在循环末尾最像的那一帧（出片后逐帧比对算好）。停下时先跳过去，只跑完最后一小段再收尾，
-  // 不用把整圈跑完（循环很长、每圈画面都不一样的动作，没法按固定圈长换算）
-  if (a.exit.jump && a.cycle && from >= a.cycle[0] && from <= a.cycle[1]) from = a.exit.jump[from - a.cycle[0]] ?? from
-  const fadeJump = !!(a.exit.jump && s?.img && from !== s.frame)   // 真的跳了：交叉淡入（sheet-player 的 playSheet）
+  const from = a.exit.continue && s?.img && s.url && a.urls.includes(s.url) && s.frame < a.exit.from ? s.frame : a.exit.from
   exiting = { pose: p, next }
   clearTimeout(revertTimer)
-  playSheet({ ...a, from, to, hold: null, cycle: null, loop: false, keepUrl: true, fadeJump, rate }, framesFor(p)[0])
+  playSheet({ ...a, from, to, hold: null, cycle: null, loop: false, keepUrl: true, rate }, framesFor(p)[0])
   clearTimeout(exitTimer)
   exitTimer = characterTimeout(() => {
     const e = exiting; exiting = null
@@ -818,25 +813,8 @@ function cancelExit() { if (!exiting) return; exiting = null; clearTimeout(exitT
 // 你点她、从右键菜单换动作：马上换，不等当前动作把收尾演完（2026-11-25 用户定：忙碌这种循环动作点了还在转圈，像没反应）。
 // Claude 那边的状态变化（干完活、转去思考……）照旧走 show，把收尾演完再换
 function showNow(p) {
-  cancelExit(); exitedFrom = pose; menuThrough = null
+  cancelExit(); exitedFrom = pose
   show(p, true)
-}
-// ---- 菜单点播整段 ----
-// menu: 'full'：右键菜单点播时从头一直播到收尾结束再回待机，途中 Claude 来了新状态直接切走、不演收尾（leaveVia）。外壳的右键菜单会调 playThrough
-let menuThrough = null
-function playThrough(p) {
-  const a = anim(p)
-  if (a?.menu !== 'full' || pose !== p) return false
-  menuThrough = p
-  const to = (a.frames ?? SHEET.frames) - 1
-  playSheet({ ...a, from: 0, to, cycle: null, loop: false, keepUrl: true }, framesFor(p)[0])
-  clearTimeout(revertTimer)
-  revertTimer = characterTimeout(() => {
-    if (pose !== p || menuThrough !== p) return
-    menuThrough = null; exitedFrom = p
-    show('idle', true)
-  }, Math.round((to + 1) / (a.fps || SHEET.fps) * 1000) + 150)
-  return true
 }
 
 // ---- Windows 外壳接口 ----
