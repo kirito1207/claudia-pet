@@ -71,15 +71,15 @@ namespace Claudia
                     http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
                     using (var r = await http.GetAsync(Api).ConfigureAwait(false))
                     {
-                        if (!r.IsSuccessStatusCode) return (null, "GitHub 回了 " + (int)r.StatusCode);
+                        if (!r.IsSuccessStatusCode) return (null, Loc.T("update.httpStatus", ("status", (int)r.StatusCode)));
                         var body = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
                         var release = Parse(body);
-                        if (release == null) return (null, "没认出最新版本号");
+                        if (release == null) return (null, Loc.T("update.noVersion"));
                         return (release, null);
                     }
                 }
             }
-            catch (Exception e) { return (null, "没连上 GitHub（" + e.GetBaseException().Message + "）"); }
+            catch (Exception e) { return (null, Loc.T("update.noConnection", ("error", e.GetBaseException().Message))); }
         }
 
         /// <summary>给设置页的一份：开没开、最新版本、比现在的新不新、下载页、上次什么时候问的、上次没问成的原因、正在问</summary>
