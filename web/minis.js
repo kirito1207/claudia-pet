@@ -1,6 +1,6 @@
 // 子代理小角色：焦点会话的 subagents 每条画一个缩小的她，站在主角左右两侧同一条地平线上（左右各一排最多 3 个，共 6 个，多的在右排末尾上方显示「+N」）。
 // 每个小角色自己一个 <video>（不占 sheet-player 那个单例），播它那条记录的姿态动画；工具之间是 thinking，
-// done: true 的先播一遍 happy 再淡出、让出位置。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
+// done: true 的先播一遍 happy 再淡出、让出位置。位置空出来后外侧的小角色按先来后到往内递补（arrange），横向滑过去，永远紧靠主角。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
 // 依赖 index.html / sheet-player.js 里的 anim、loadVideo、SHEET、pageHidden。
 const Minis = (() => {
   // 大小、站位照用户的示意图（白底，主角人物高 359、小角色约 188 像素）：小角色高 = 主角高 × .524，主角每个原片像素画 .6412（sheet-player 的 S），所以 SCALE = .524 × .6412 ≈ .336
@@ -22,16 +22,31 @@ const Minis = (() => {
     return -1
   }
 
+  // 站到某个位置：left 有 CSS 过渡，换位置时横向滑过去（脚底那条线 top 不动）
+  function place(m, slot) {
+    m.slot = slot
+    m.el.style.left = slotX(slot) - SHEET.centerX * SCALE + 'px'
+  }
+  // 往内递补：done / 正在走的小角色留在原位直到消失；其余按先来后到依次站到没被占的最里面的位置，中间不留空位
+  function arrange() {
+    const held = new Set([...minis.values()].filter(m => m.done || m.leaving).map(m => m.slot))
+    let slot = 0
+    for (const m of minis.values()) {
+      if (m.done || m.leaving) continue
+      while (held.has(slot)) slot++
+      place(m, slot++)
+    }
+  }
+
   function create(id) {
-    const slot = freeSlot()
     const el = document.createElement('div')
-    const x = slotX(slot)
     el.className = 'mini'; el.dataset.id = id
     el.style.width = SHEET.w * SCALE + 'px'; el.style.height = SHEET.h * SCALE + 'px'
-    el.style.left = x - SHEET.centerX * SCALE + 'px'; el.style.top = FEET_Y - SHEET.feetY * SCALE + 'px'
+    el.style.top = FEET_Y - SHEET.feetY * SCALE + 'px'
     layer().appendChild(el)
     requestAnimationFrame(() => el.classList.add('on'))
-    const m = { id, el, slot, pose: null, want: null, done: false, shownAt: 0, timer: 0, leaveTimer: 0, layers: [], leaving: false }
+    const m = { id, el, slot: 0, pose: null, want: null, done: false, shownAt: 0, timer: 0, leaveTimer: 0, layers: [], leaving: false }
+    place(m, freeSlot())
     minis.set(id, m)
     if (!tickTimer) tickTimer = setInterval(tick, 60)
     return m
@@ -115,6 +130,7 @@ const Minis = (() => {
 
   let list = []
   function render() {
+    arrange()
     for (const s of list) {
       if (retired.has(s.id) || minis.has(s.id) || freeSlot() < 0) continue
       const m = create(s.id)
