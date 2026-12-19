@@ -129,7 +129,7 @@ console.log('PASS: quota fresh (reset passed, low recompute, stale note, used-pe
       assert.equal(cleared.low, false, style);
       assert.equal(cleared.tier, null, style);
     }
-    // 额度关闭：整块不显示，人物（#stage）位置不变，点击区域里不再有额度那一块（让点击穿过空位）
+    // 额度关闭：整块不显示，人物（#stage）位置不变，点击区域里没有额度那一块（让点击穿过空位）
     const layout = () => page.evaluate(() => {
       const r = $('stage').getBoundingClientRect();
       return { stage: [r.x, r.y, r.width, r.height], quota: getComputedStyle($('quota')).display, hits: hitRects(), noQuotaClass: document.documentElement.classList.contains('no-quota') };
@@ -149,7 +149,7 @@ console.log('PASS: quota fresh (reset passed, low recompute, stale note, used-pe
       assert.equal(back.noQuotaClass, false, `${style}: leaving off clears the class`);
       assert.deepEqual(back.hits, on.hits, `${style}: leaving off restores the quota hit area`);
     }
-    // 名字+额度的颜色和透明度：颜色只套主文字（红字、灰字、额度条保持原色），透明度套整块；不设 = 以前的样子
+    // 名字+额度的颜色和透明度：颜色只套主文字（红字、灰字、额度条保持原色），透明度套整块；不设 = 默认样式
     const setQuotaData = (style, tight) => page.evaluate(([style, tight]) => {
       const t = Date.now() / 1000;
       setQuotaStyle(style);
@@ -187,7 +187,7 @@ console.log('PASS: quota fresh (reset passed, low recompute, stale note, used-pe
     }
     const barParts = await quotaParts();   // 还在额度条样式
     assert.deepEqual([barParts.percentLow[0], barParts.fill[0], barParts.time[0]], ['rgb(192, 57, 43)', 'rgb(217, 119, 87)', 'rgb(168, 149, 138)'], 'red warning, orange bar and grey small text keep today\'s colours');
-    // 文字白边：名牌和额度的字一起开关；关掉后 text-shadow 为 none，峰谷条上「现在」竖线的白框也去掉；开着时和以前一样
+    // 文字白边：名牌和额度的字一起开关；关掉后 text-shadow 为 none，峰谷条上「现在」竖线的白框也去掉；开着时是默认样式
     const halo = () => page.evaluate(() => {
       const q = $('quota');
       q.insertAdjacentHTML('beforeend', '<div class="peakwrap"><div class="peaknow"><b></b></div></div>');   // 页面里没有哪段代码生成它，这里放一个来量样式

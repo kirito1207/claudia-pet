@@ -101,7 +101,7 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'quotaStyle', value: 'off' }]);
     await page.evaluate(s => setState({ ...s, quotaStyle: 'off' }), state);
     assert.deepEqual(await quotaOn(), ['off']);
-    // 颜色与透明度：没存过 = 以前的样子；改颜色、拖滑块、还原都交给外壳
+    // 颜色与透明度：没存过 = 默认值；改颜色、拖滑块、还原都交给外壳
     await page.evaluate(() => showTab('look'));
     const colorRow = key => page.locator(`.color-ctl[data-color="${key}"]`);
     const colorRead = async key => ({ color: await colorRow(key).locator('input[type=color]').inputValue(), opacity: await colorRow(key).locator('input[type=range]').inputValue(),
@@ -118,7 +118,7 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     await colorRow('bubbleBg').locator('button').click();
     assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ffffff' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .95 }]);
     assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
-    // 三组颜色共用同一个控件：每一组各管自己的两个键，默认值各是以前的样子
+    // 三组颜色共用同一个控件：每一组各管自己的两个键，每组有各自的默认值
     assert.equal(await page.locator('.color-ctl').count(), 3);
     assert.deepEqual(await colorRead('bubbleText'), { color: '#4a2418', opacity: '100', label: '100%', canReset: false });
     assert.deepEqual(await colorRead('nameText'), { color: '#6b4a3a', opacity: '100', label: '100%', canReset: false });
@@ -315,7 +315,7 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await page.evaluate(()=>clickSequence.busy),true,'Q bounce must ignore the system reduced-motion flag (Linux desktops without animations report it)');
     await page.waitForFunction(()=>!clickSequence.busy);
     await page.waitForFunction(() => active.naturalWidth > 0);
-    // 外观设置：不设 = 以前的样子（下面几个数是改动前的页面量出来的）；设了就变；透明度走颜色的 alpha，不动显示 / 隐藏用的 opacity
+    // 外观设置：不设 = 默认样式（下面几个数是默认页面量出来的）；设了就变；透明度走颜色的 alpha，不动显示 / 隐藏用的 opacity
     await page.evaluate(() => { say('外观测试'); });
     await page.waitForTimeout(350);
     const bubbleLook = () => page.evaluate(() => { const cs = getComputedStyle($('bubble'));

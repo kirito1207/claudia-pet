@@ -5,7 +5,7 @@
 // - 画布只由这两个设置值决定，不看当前有没有气泡：窗口只在调设置时变，平时不动
 ;(function (root) {
   const BASE = { w: 524, h: 382, foot: 62 }   // 原来固定的画布：人物上方 71 给气泡（有其他会话的小卡片排在头顶时气泡整体上挪 14，高度比不排小卡片时的 362 多 20 就是为了这个），下方 62 给名牌和额度；宽 524：人物两边各站三个小角色（排法见 minis.js 的 SCALE、FIRST_DX、PITCH），最外一个的人身最远一帧离中线 259，再各留 3 像素刚好放得下
-  const TEXT_BASE = 1.4   // 文字大小显示 100% 对应的实际倍数（原来默认 100% 的 1.4 倍，2026-12 起显示为 100%）
+  const TEXT_BASE = 1.4   // 文字大小显示 100% 对应的实际倍数（显示 100% = 实际 1.4 倍）
   const range = (v, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 1 }
   const clampSize = v => range(v, 0.6, 1.6)        // 人物大小；文字大小的显示值同范围
   const clampActual = v => range(v, 0.6 * TEXT_BASE, 1.6 * TEXT_BASE)   // 实际文字倍数：显示值和人物大小同范围 0.6–1.6，再乘 TEXT_BASE

@@ -110,7 +110,7 @@ html.cardrow #bubble:not(.hide) { transform: translateY(calc(-14px * max(1, var(
 #caption:empty { visibility: hidden; }
 html.no-name #caption { display: none; }
 /* 额度关掉：整块不显示（!important：压过 #quota.bars:not(:empty) 的 display: grid）。底栏有最小高度，人物位置不变；隐藏后点击穿过这块空位（见 hitRects） */
-/* 文字白边关掉：名牌和额度的字去掉那圈白色描边（和峰谷条上「现在」竖线的白框），不再垫白 */
+/* 文字白边关掉：名牌和额度的字去掉那圈白色描边（和峰谷条上「现在」竖线的白框），不垫白 */
 html.no-halo #caption, html.no-halo #quota { text-shadow: none; }
 html.no-halo #quota .peaknow b { box-shadow: none; }
 html.no-quota #quota { display: none !important; }
@@ -260,7 +260,7 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 //   setCharacter(id)        设定角色（Claudia 只有 Claude 娘）
 //   applyCharState(id, s)   Claude 的工作状态（插件写的 claude-state.json）
 //   setQuota(id, q, at)     Claude 的额度（插件写的 claude-quota.json；at 是它的修改时间，秒）
-//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, bubbleText, …, textHalo }，只含用户改过的项，缺项用 appearance.js 的默认值（= 以前的样子）
+//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, bubbleText, …, textHalo }，只含用户改过的项，缺项用 appearance.js 的默认值
 //   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示
 //   handleClick(kind)       单击 = pat（摸摸头），右键菜单「戳一下」= poke
 
