@@ -1,10 +1,14 @@
 // Requires Playwright (NODE_PATH may point to the bundled runtime's node_modules).
 const { chromium } = require('playwright');
 const fs = require('fs');
+const { launchOptions, readCharacter } = require('./lib/i18n-test.cjs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
+const I18n = require('../web/i18n.js');
+I18n.use('zh-CN');
+const T = I18n.t;   // expectations come from web/i18n/zh-CN.json, not from literals
 const Appearance = require('../web/appearance.js');
 const TextSize = require('../web/text-size.js');
 // 文字大小显示 100% = 实际 1.4 倍（web/text-size.js）：默认（锁着、人物 100%）k = 1.4；显示值夹在 0.6–1.6（同人物大小）；锁着时显示的是人物大小
@@ -29,9 +33,9 @@ assert.equal(Appearance.DEFAULTS.textHalo, true);
 assert.equal(Appearance.resolve({ textHalo: false }).textHalo, false);
 assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await chromium.launch(launchOptions);
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'zh-CN' });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
@@ -75,8 +79,8 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     const two = [{ id: 'main', index: 1, self: true, name: 'claudia', mode: 'claude' }, { id: 'p2', index: 2, name: '', mode: 'desktop' }]
     await page.evaluate(([s, pets]) => setState({ ...s, deskLayer: 'yield', pets, maxPets: 5 }), [state, [...two, { id: 'p3', index: 3, name: '', mode: 'desktop', online: false }]])
     assert.deepEqual(await petRows(), ['main', 'p2', 'p3'])
-    assert.ok((await page.locator('.pet-row[data-pet="p3"]').textContent()).includes('还在出来的路上'))
-    assert.equal(await page.locator('.pet-row[data-pet="p3"] .seg .on').textContent(), '桌面上', 'a pet added to the desktop shows the desktop before it reports in')
+    assert.ok((await page.locator('.pet-row[data-pet="p3"]').textContent()).includes(T('settings.pets.tagOffline')))
+    assert.equal(await page.locator('.pet-row[data-pet="p3"] .seg .on').textContent(), T('settings.pets.rowOnDesktop'), 'a pet added to the desktop shows the desktop before it reports in')
     await page.evaluate(([s, pets]) => setState({ ...s, deskLayer: 'top', pets, maxPets: 5 }), [state, two.slice(0, 1)])
     assert.deepEqual(await petRows(), ['main'])
     assert.equal(await page.evaluate(() => deskLayerSeg.querySelector('.on')?.dataset.v), 'top', 'desk layer must follow later states')
@@ -174,10 +178,10 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     await page.evaluate(() => { messages.length = 0 });
     await page.locator('#checkNow').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.cmd === 'action' && m.name === 'checkUpdate')), 'check now goes to the shell');
-    assert.equal(await page.locator('#updateNote').textContent(), '正在检查…');
+    assert.equal(await page.locator('#updateNote').textContent(), T('settings.about.updateChecking'));
     assert.equal(await page.locator('#checkNow').isDisabled(), true);
     await page.evaluate(s => setState({ ...s, appVersion: '0.5.1', update: { latest: '0.5.1', newer: false, checkedAt: 1764300100 } }), state);
-    assert.match(await page.locator('#updateNote').textContent(), /已是最新/);
+    assert.match(await page.locator('#updateNote').textContent(), new RegExp(T('settings.about.updateLatest', { when: '.*' }).replace(/[()]/g, '\\$&')));
     assert.equal(await page.locator('#openRelease').isVisible(), false);
     assert.equal(await page.locator('#checkNow').isDisabled(), false);
     await page.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
@@ -193,7 +197,7 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
       return count;
     }));
     assert.deepEqual(stepCounts, [600, 600, 600, 600], 'body clock must average 60 steps per second across refresh rates');
-    const info = JSON.parse(fs.readFileSync(path.join(root, 'characters/claude/character.json'), 'utf8'));
+    const info = readCharacter(path.join(root, 'characters/claude'));
     info.poses = {};
     for (const file of fs.readdirSync(path.join(root, 'characters/claude')).filter(f => f.endsWith('.webp'))) {
       const key = file.replace('.webp', '').split('-')[0];
@@ -209,7 +213,7 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     await page.setViewportSize({ width: 380, height: 362 });
     await page.evaluate(info => {
       init({ characters: { claude: info } }); setCharacter('claude', true);
-      setQuota('claude', { text: '5小时 剩余 60% ｜ 本周 剩余 70%', bars: [{ label: '5小时', left: .6 }, { label: '本周', left: .7 }] });
+      setQuota('claude', { bars: [{ kind: 'five_hour', left: .6 }, { kind: 'seven_day', left: .7 }] });
       setQuotaStyle('bars');
     }, info);
     await page.waitForTimeout(650);

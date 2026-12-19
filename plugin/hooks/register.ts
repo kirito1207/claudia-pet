@@ -115,34 +115,24 @@ function poseForTool(tool: string): string {
   return 'running'
 }
 
-// 额度：各窗口显示「已用」百分比（照 Claude 自己的样子，2026-11-07 起；以前写剩余），只给用得最多的那个标重置时间；
-// bars 给「额度条」样式用，里面照旧存剩余比例 left（网页按它算已用、钱袋档位）
+// 额度：只写数字和窗口种类（kind），文字由网页按界面语言拼（web/quota-bars.js）。
+// 各窗口显示「已用」百分比（照 Claude 自己的样子），只给用得最多的那个标重置时间；bars 里存剩余比例 left（网页按它算已用、钱袋档位）和重置时刻 reset（秒）
 type Limit = { kind: string; percentUsed: number; resetsAt?: string }
-const LABEL: Record<string, string> = { five_hour: '5小时', seven_day: '本周', spend_limit: '花费' }
+const KINDS = new Set(['five_hour', 'seven_day', 'spend_limit'])
 export function quotaOf(limits: Limit[]) {
-  const shown = limits.filter(l => l.kind in LABEL)
+  const shown = limits.filter(l => KINDS.has(l.kind))
   if (shown.length === 0) return null
   const top = shown.reduce((a, b) => (b.percentUsed > a.percentUsed ? b : a))
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const parts = shown.map(l => {
-    let piece = `${LABEL[l.kind]} 已用 ${Math.min(100, Math.max(0, Math.round(l.percentUsed)))}%`
-    if (l === top && l.resetsAt) {
-      const d = new Date(l.resetsAt)
-      const soon = d.getTime() - Date.now() < 86_400_000
-      piece += ` · ${soon ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${d.getMonth() + 1}/${d.getDate()}`} 重置`
-    }
-    return piece
-  })
   const bars = shown.map(l => ({
-    label: LABEL[l.kind],
+    kind: l.kind,
     left: Math.max(0, 100 - Math.round(l.percentUsed)) / 100,
     ...(l.resetsAt ? { reset: Math.round(new Date(l.resetsAt).getTime() / 1000) } : {}),
   }))
-  return { text: parts.join(' ｜ '), low: top.percentUsed >= 90, bars }
+  return { low: top.percentUsed >= 90, bars }
 }
 
 // 空额度：网页按它不显示额度、不算紧张、不换钱袋档位
-export const NO_QUOTA = { text: '', low: false, bars: [] as never[] }
+export const NO_QUOTA = { low: false, bars: [] as never[] }
 
 const BIG_JOB_TOOLS = 8   // 一轮里用了这么多次工具，完成时「得意」一下
 

@@ -2,6 +2,7 @@
 // Requires Playwright (NODE_PATH may point to the bundled runtime's node_modules).
 const { chromium } = require('playwright')
 const fs = require('fs')
+const { launchOptions, readCharacter } = require('./lib/i18n-test.cjs');
 const os = require('os')
 const path = require('path')
 const { pathToFileURL } = require('url')
@@ -15,7 +16,7 @@ const previewDir = process.env.MINIS_PREVIEW_DIR || path.join(os.tmpdir(), 'clau
 fs.mkdirSync(previewDir, { recursive: true })
 
 function manifest() {
-  const info = JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8').replace(/^﻿/, ''))
+  const info = readCharacter(dir)
   info.poses = {}; info.sheets = {}; info.videos = {}
   for (const f of fs.readdirSync(path.join(dir, 'anim')).filter(f => f.endsWith('.webm'))) info.videos[f.replace(/\.webm$/, '')] = url(path.join(dir, 'anim', f))
   return { characters: { claude: info } }
@@ -23,11 +24,11 @@ function manifest() {
 
 ;(async () => {
   const m = manifest()
-  const browser = await chromium.launch({ channel: 'msedge', headless: true })
+  const browser = await chromium.launch(launchOptions)
   const errors = []
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   const boot = async (opts = {}, b = browser) => {
-    const page = await b.newPage({ viewport: { width: BASE.w, height: BASE.h }, ...opts })
+    const page = await b.newPage({ locale: 'zh-CN', viewport: { width: BASE.w, height: BASE.h }, ...opts })
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: msg => window.messages.push(msg) } } })
     await page.goto(url(path.join(root, 'web/index.html')))
@@ -75,7 +76,7 @@ function manifest() {
   // canvas 读回要求视频不跨源，所以单开一个允许读本地文件的浏览器
   const BODY_ALPHA = 200
   const measureBodies = async poses => {
-    const mb = await chromium.launch({ channel: 'msedge', headless: true, args: ['--allow-file-access-from-files'] })
+    const mb = await chromium.launch(launchOptions)
     try {
       const page = await boot({}, mb)
       return await page.evaluate(async ({ poses, thr }) => {
@@ -501,7 +502,7 @@ function manifest() {
       await late.waitForFunction(() => Minis.state().length === 1)
       await noPaiHuo(late, 'delegating with focus, subagents arriving late')
       await late.close()
-      assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8').replace(/^﻿/, '')).animations.delegating.hidden, true, 'the 派活 clip is kept but hidden from the action menu')
+      assert.equal(readCharacter(dir).animations.delegating.hidden, true, 'the 派活 clip is kept but hidden from the action menu')
       assert.deepEqual(fs.readdirSync(dir).filter(f => /^delegating[-.]/.test(f)), [], 'no static delegating sprite: the action menu lists poses from sprite file names too')
     }
 

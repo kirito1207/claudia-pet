@@ -1,14 +1,15 @@
 const {chromium}=require('playwright');
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
+const { launchOptions, readCharacter } = require('./lib/i18n-test.cjs');
 const {pathToFileURL}=require('url');
 (async()=>{
-  const browser=await chromium.launch({channel:'msedge',headless:true});
+  const browser=await chromium.launch(launchOptions);
   try {
-    const page=await browser.newPage({viewport:{width:380,height:362}}), errors=[];
+    const page=await browser.newPage({locale:'zh-CN',viewport:{width:380,height:362}}), errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(pathToFileURL(path.resolve(__dirname,'../web/index.html')).href);
     const dir=path.resolve(__dirname,'../characters/claude');
-    const info=JSON.parse(fs.readFileSync(path.join(dir,'character.json'),'utf8'));info.poses={};
+    const info=readCharacter(dir);info.poses={};
     for(const file of fs.readdirSync(dir).filter(f=>f.endsWith('.webp'))){const key=file.replace('.webp','').split('-')[0];(info.poses[key]||=[]).push(pathToFileURL(path.join(dir,file)).href);}
     await page.evaluate(info=>init({characters:{claude:info}}),info);await page.waitForTimeout(650);
     async function reset(context=null) {
@@ -93,7 +94,7 @@ const {pathToFileURL}=require('url');
     await page.evaluate(()=>setMotionActive(false));
     await page.waitForFunction(()=>pose==='idle'&&!tumble,null,{timeout:5000});
     assert.ok(await page.evaluate(()=>$('impact').getAnimations().length>0),'no stand-up motion when she gets back up from the floor');
-    assert.ok(info.lines.getup.includes(await page.evaluate(()=>$('bubble').textContent)),'no getting-up line');
+    assert.ok(info.lineTables['zh-CN'].lines.getup.includes(await page.evaluate(()=>$('bubble').textContent)),'no getting-up line');
     assert.deepEqual(await seen(),['fallen','idle']);
     await reset();await page.evaluate(()=>setMotionActive(true));await hit('bottom',[0,.6]);await page.evaluate(()=>setMotionActive(false));
     await page.waitForFunction(()=>pose==='idle'&&!tumble,null,{timeout:6000});
@@ -106,10 +107,10 @@ const {pathToFileURL}=require('url');
     assert.deepEqual(await seen(),['fallen','idle'],'dizzy played after a fall');
     const bubble=()=>page.evaluate(()=>$('bubble').textContent);
     await reset();await page.evaluate(()=>setMotionActive(true));await hit('bottom');await page.evaluate(()=>setMotionActive(false));
-    assert.ok(info.lines.fallen.includes(await bubble()),'calm fall used the wrong lines');
+    assert.ok(info.lineTables['zh-CN'].lines.fallen.includes(await bubble()),'calm fall used the wrong lines');
     await reset();await shake();await hit('bottom');await page.evaluate(()=>setMotionActive(false));
-    assert.ok(info.lines.fallenAngry.includes(await bubble()),'angry fall used the sweet lines');
-    await page.waitForFunction(()=>!tumble,null,{timeout:4000});assert.ok(!info.lines.getup.includes(await bubble()),'angry fall said the calm getting-up line');
+    assert.ok(info.lineTables['zh-CN'].lines.fallenAngry.includes(await bubble()),'angry fall used the sweet lines');
+    await page.waitForFunction(()=>!tumble,null,{timeout:4000});assert.ok(!info.lineTables['zh-CN'].lines.getup.includes(await bubble()),'angry fall said the calm getting-up line');
     await page.waitForFunction(()=>pose==='redhot',null,{timeout:6000});
     assert.deepEqual(await seen(),['fallen','redhot'],'angry fall should stand straight up into the anger pose, not via idle');
     // 这一撞才把火气顶过门槛（甩三下 21 + 摔倒 9 = 30，门槛 25）：直接气呼呼站起来（硬切到不耐烦、在它身上做站起来），不说「嘿咻」
@@ -120,7 +121,7 @@ const {pathToFileURL}=require('url');
         stretch:$('impact').getAnimations().length>0,line:$('bubble').textContent};
     });
     assert.equal(cut.pose,'annoyed');assert.equal(cut.src,'annoyed.webp','anger pose not hard-cut in');assert.equal(cut.spareOn,false);
-    assert.ok(cut.stretch,'no stand-up motion on the anger pose');assert.ok(!info.lines.getup.includes(cut.line),'said a calm getting-up line before getting angry');
+    assert.ok(cut.stretch,'no stand-up motion on the anger pose');assert.ok(!info.lineTables['zh-CN'].lines.getup.includes(cut.line),'said a calm getting-up line before getting angry');
     const order=await seen();assert.deepEqual(order.slice(order.indexOf('fallen')),['fallen','annoyed'],'went through another pose between the fall and the anger');
     // 有火气时撞头：停在揉头那张（bonk-2），不翻到揉着头笑的 bonk-3，再交叉淡入到生气，中间不回待机
     await reset();await shake();await hit('top');await page.evaluate(()=>setMotionActive(false));
@@ -141,7 +142,7 @@ const {pathToFileURL}=require('url');
     assert.equal(await page.evaluate(()=>pose),'reading','work not resumed after a flash');
     await reset('asking');await page.evaluate(()=>setMotionActive(true));await hit('top');
     assert.equal(await page.evaluate(()=>pose),'asking','question pose replaced');
-    assert.ok(info.lines.tumbleAsk.includes(await page.evaluate(()=>$('bubble').textContent)),'question context did not just say it hurt');
+    assert.ok(info.lineTables['zh-CN'].lines.tumbleAsk.includes(await page.evaluate(()=>$('bubble').textContent)),'question context did not just say it hurt');
     await reset();await page.evaluate(()=>setMotionActive(true));await hit('bottom');await page.evaluate(()=>setMotionActive(false));
     await page.waitForTimeout(200);await page.evaluate(()=>setMotionActive(true));
     assert.equal(await page.evaluate(()=>pose),'idle','drag did not cancel the fall');

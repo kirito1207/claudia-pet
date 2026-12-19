@@ -413,7 +413,7 @@ function watchVideoErrors(v) {   // 第一次用这个 <video> 时挂上（本�
 function videoTrouble(s, why) {
   if (sheet !== s || !s.video || s.recovering) return
   const tries = (s.tries || 0) + 1
-  window.chrome?.webview?.postMessage({ videoError: `${decodeURIComponent(s.asset.split('/').pop())} ${why}（第 ${tries} 次）` })
+  window.chrome?.webview?.postMessage({ videoError: `${decodeURIComponent(s.asset.split('/').pop())} ${why} (try ${tries})` })
   const r = s.replay
   const idle = anim('idle')
   if (tries > 2 || !r) {
