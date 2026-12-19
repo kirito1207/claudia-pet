@@ -47,11 +47,11 @@ function manifest() {
   const mainClip = page => page.evaluate(() => (sheet?.url ? decodeURIComponent(sheet.url).split('/').pop().replace(/\.[^.]+$/, '') : null))
   const waitPose = (page, p, timeout = 10000) => page.waitForFunction(p => pose === p, p, { timeout })
   const sess = (sid, pose, focus, extra = {}) => ({ sid, pose, focus, ...extra })
-  // 用户的示意图（白底，1035×588）量下来的像素：主角头发顶到鞋底 359（y 170–528），小角色头发顶到鞋底约 170（y 358–527），
-  // 每侧三个小角色的鞋底中点离主角鞋底中点（x 511.5）左右取平均 133 / 282 / 426（左 133.5 / 282.5 / 420.5，右 132.5 / 281.5 / 431.5；最外一个左右差 11，右边的更远），
-  // 主角裙摆的边在 x 450 和 588（离鞋底中点 左 61.5、右 76.5）；相邻两个小角色的人身互相叠 36–52。
+  // 用户的示意图（白底，1139×588，images/4.png）量下来的像素：主角头发顶到鞋底 359（y 170–528），小角色头发顶到鞋底约 188（y 337–524，右边最外一个 338–526），
+  // 每侧三个小角色的鞋底中点离主角鞋底中点（x 571.5）左右取平均 148 / 314 / 473.25（左 153 / 318.5 / 471.5，右 143 / 309.5 / 475；里面一个左右差 10，左边的更远），
+  // 主角裙摆的边在 x 510 和 645（离鞋底中点 左 61.5、右 73.5）；相邻两个小角色的人身之间留 7–10 的缝，几乎挨着。
   // 一律按「占主角高度的比例」比，示意图的截图倍数不影响
-  const MOCK = { mainH: 359, miniH: 170, offsets: [133, 282, 426], hemLeft: 61.5, hemRight: 76.5 }
+  const MOCK = { mainH: 359, miniH: 188, offsets: [148, 314, 473.25], hemLeft: 61.5, hemRight: 73.5 }
   const TOL = .05
   // 窗口像素下的几何：小角色的人身（不含透明边）、主角的脚底和头顶区、小卡片、「+N」
   const geometry = page => page.evaluate(() => {
@@ -353,7 +353,7 @@ function manifest() {
       await cmp.waitForFunction(() => Minis.state().length === 6 && document.querySelectorAll('.mini video.on').length === 6, null, { timeout: 8000 })
       await cmp.evaluate(() => say('两边都在看，稍等我一下 ~'))
       await sleep(1500)
-      await cmp.screenshot({ path: path.join(previewDir, 'mockup-compare-2.png') })
+      await cmp.screenshot({ path: path.join(previewDir, 'mockup-compare-4.png') })
       await cmp.close()
       // 第 7 个等有位置再补上：一个 done 播完走了，+1 变成小角色
       await feed(page, [sess('A', 'thinking', 'focused', { subs: subs.map((s, i) => i === 0 ? { ...s, done: true } : s) })])
@@ -387,18 +387,18 @@ function manifest() {
     {
       const page = await boot({ deviceScaleFactor: 2 })
       const list = [
-        sess('A', 'thinking', 'focused', { subs: [{ id: 's0', pose: 'reading' }, { id: 's1', pose: 'writing' }, { id: 's2', pose: 'running' }, { id: 's3', pose: 'searching' }] }),
+        sess('A', 'thinking', 'focused', { subs: [{ id: 's0', pose: 'reading' }, { id: 's1', pose: 'writing' }, { id: 's2', pose: 'running' }, { id: 's3', pose: 'searching' }, { id: 's4', pose: 'asking' }, { id: 's5', pose: 'thinking' }] }),
         sess('B', 'writing', 'blurred'), sess('D', 'idle', 'blurred', { event: 'Stop' }), sess('E', 'asking', 'blurred', { event: 'Notification' }),
       ]
       await feed(page, list)
-      await page.waitForFunction(() => focusView.on && focusView.sid === 'A' && Minis.state().length === 4 && document.querySelectorAll('#cardrow .scard.on').length === 2, null, { timeout: 8000 })
+      await page.waitForFunction(() => focusView.on && focusView.sid === 'A' && Minis.state().length === 6 && document.querySelectorAll('#cardrow .scard.on').length === 2, null, { timeout: 8000 })
       assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#cardrow .scard')].map(el => el.dataset.sid)), ['B', 'E'], 'cards: only busy non-focused sessions (no idle D, no focused A)')
       assert.equal(await page.evaluate(() => $('cardmore').textContent), '')
       assert.ok(await page.evaluate(() => document.querySelector('#cardrow .scard[data-sid=E]').classList.contains('ask')))
       await sleep(1500)   // 卡片和小角色都画好了
       const geo = await geometry(page)
       const bodyMid = geo.vw / 2
-      assert.equal(geo.minis.length, 4)
+      assert.equal(geo.minis.length, 6)
       for (const k of geo.cards) {
         assert.ok(k.b <= geo.head.t - 4, `card above the head with a gap (card bottom ${k.b}, head top ${geo.head.t})`)
         assert.ok(k.t >= 0, 'card inside the window')
@@ -407,7 +407,7 @@ function manifest() {
       }
       const mid = (Math.min(...geo.cards.map(k => k.l)) + Math.max(...geo.cards.map(k => k.r))) / 2
       assert.ok(Math.abs(mid - bodyMid) < 6, `card row centred above the head (${mid} vs ${bodyMid})`)
-      await page.screenshot({ path: path.join(previewDir, 'focused-4minis-2cards.png') })
+      await page.screenshot({ path: path.join(previewDir, 'focused-6minis-2cards.png') })
       // 6 个别的会话在干活：4 张 +「+N」；切换焦点：卡片、小角色、主角一起换
       await feed(page, [sess('A', 'thinking', 'focused'), ...['B', 'C', 'D', 'E', 'F', 'G'].map(s => sess(s, 'running', 'blurred'))])
       await page.waitForFunction(() => document.querySelectorAll('#cardrow .scard.on').length === 4 && $('cardmore').textContent === '+2', null, { timeout: 5000 })
@@ -531,8 +531,8 @@ function manifest() {
       await twoSess.close()
     }
 
-    // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
-    for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare-2.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
+    // ---- 9. 截图：有焦点数据、6 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
+    for (const f of ['focused-6minis-2cards.png', 'minis-7.png', 'mockup-compare-4.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
     console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, idle (with random small actions) instead of delegating while only waiting on subagents, own work pose with subagents, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }

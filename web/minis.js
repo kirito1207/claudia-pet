@@ -3,12 +3,12 @@
 // done: true 的先播一遍 happy 再淡出、让出位置。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
 // 依赖 index.html / sheet-player.js 里的 anim、loadVideo、SHEET、pageHidden。
 const Minis = (() => {
-  // 大小、站位照用户的示意图（白底，主角人物高 359、小角色约 170 像素）：小角色高 = 主角高 × .4735，主角每个原片像素画 .6412（sheet-player 的 S），所以 SCALE = .4735 × .6412 ≈ .304
-  const SCALE = .304, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
+  // 大小、站位照用户的示意图（白底，主角人物高 359、小角色约 188 像素）：小角色高 = 主角高 × .524，主角每个原片像素画 .6412（sheet-player 的 S），所以 SCALE = .524 × .6412 ≈ .336
+  const SCALE = .336, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
   const STAGE_CX = 125, FEET_Y = 231.6   // 舞台（250×241）里主角的中线和脚底（#body 的底边 = 241 × (.211 + .75)）
   // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上。
-  // 示意图里（左右平均）里面一个离中线 .3705 倍主角高、往外每个再隔 .408 倍（主角高 180.2，FIRST_DX = 67、PITCH = 73.5）：相邻两个的头发互相叠着，里面两个压在主角裙摆边上，画在主角前面（#minis 在 #impact 后面）
-  const FIRST_DX = 67, PITCH = 73.5
+  // 示意图里（左右平均，三个位置按等间距取近似）里面一个离中线 .411 倍主角高、往外每个再隔 .455 倍（主角高 180.2，FIRST_DX = 74、PITCH = 82）：相邻两个的头发几乎挨着，里面两个压在主角裙摆边上，画在主角前面（#minis 在 #impact 后面）
+  const FIRST_DX = 74, PITCH = 82
   // 它自己又派出子代理（姿态 delegating）时和主角一致播 busy，不播派活原片（原片里自带两个小人）
   const CLIP_OF_POSE = { delegating: 'busy' }
   const minis = new Map(), retired = new Set()
