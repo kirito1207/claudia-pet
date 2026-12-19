@@ -423,6 +423,124 @@ namespace Claudia
             }
             Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
         }
+        // The pet reads the foreground window itself every tick (a new terminal window is foreground before it is visible and clicking it fires no event),
+        // and a mouse-capture end on the followed window starts the layer guard (clicking its title bar raises it above the pet with no foreground event).
+        public static void TestFollowForeground()
+        {
+            const int windowWidth = 931, windowHeight = 611, termWidth = 900, termHeight = 700;
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            var exes = new Dictionary<IntPtr, string>();
+            var exeCalls = new Dictionary<IntPtr, int>();
+            var oldExeOf = FollowNative.ExeOfWindow;
+            FollowNative.ExeOfWindow = h => { exeCalls[h] = (exeCalls.TryGetValue(h, out var n) ? n : 0) + 1; return exes.TryGetValue(h, out var e) ? e : null; };
+            var oldForeground = FollowNative.ForegroundWindow;
+            var front = IntPtr.Zero;
+            FollowNative.ForegroundWindow = () => front;
+            var forms = new List<FakeClaude>();
+            var oldSettings = Store.Settings;
+            try
+            {
+                FakeClaude Fake(string title, string exe, int x, int y, bool show)
+                {
+                    var f = new FakeClaude
+                    {
+                        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0, Text = title,
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(area.Left + x, area.Top + y, termWidth, termHeight),
+                    };
+                    var _ = f.Handle;   // a window that exists but is not shown yet, as a new terminal is when the foreground event arrives
+                    if (show) f.Show();
+                    exes[f.Handle] = exe;
+                    forms.Add(f);
+                    return f;
+                }
+                Pet Create()
+                {
+                    Store.Settings = new Dictionary<string, object> { ["mode"] = "terminal" };
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.terminalMode = true;
+                    pet.LoadFollowOffsets();
+                    pet.pidsAt = DateTime.UtcNow;   // skip the once-a-second Claude process scan: it is not under test
+                    return pet;
+                }
+                bool Hidden(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left <= -5000 && !pet.shownInClaude; }
+                bool InTerminal(Pet pet, IntPtr t)
+                {
+                    Native.GetWindowRect(pet.hwnd, out var r);
+                    return pet.terminalHwnd == t && pet.TargetRect(out var c) && pet.shownInClaude && r.Left == c.Right - windowWidth - pet.offRight && r.Top == c.Bottom - windowHeight - pet.offBottom;
+                }
+                void Done(Pet pet)
+                {
+                    if (pet.moveHook != IntPtr.Zero) FollowNative.Unhook(pet.moveHook);
+                    if (pet.captureHook != IntPtr.Zero) FollowNative.Unhook(pet.captureHook);
+                    pet.Host.Dispose();
+                }
+
+                // a terminal that is in front but not shown at the first tick comes in on a later tick, with no new foreground event
+                var late = Fake("late", "WindowsTerminal.exe", 300, 100, show: false);
+                var petLate = Create();
+                front = late.Handle;
+                petLate.FollowTick();
+                Check(Hidden(petLate) && petLate.terminalHwnd == IntPtr.Zero, "A terminal that was not shown yet was taken");
+                Check(!exeCalls.ContainsKey(late.Handle), "A window that is not shown yet was classified by its exe");
+                petLate.FollowTick();
+                Check(Hidden(petLate), "The pet moved into a window that is still not shown");
+                late.Show();
+                petLate.FollowTick();
+                Check(InTerminal(petLate, late.Handle), "The pet did not enter the foreground terminal once it was shown");
+                Check(petLate.captureHook != IntPtr.Zero && petLate.moveHook != IntPtr.Zero, "The follow hooks were not set for the terminal's process");
+
+                // a foreground window rejected as not a terminal is classified once, not on every tick
+                var plain = Fake("plain", "notepad.exe", 400, 150, show: true);
+                front = plain.Handle;
+                for (var i = 0; i < 5; i++) petLate.FollowTick();
+                Check(exeCalls.TryGetValue(plain.Handle, out var plainCalls) && plainCalls == 1, "A rejected foreground window was classified " + (exeCalls.TryGetValue(plain.Handle, out var c2) ? c2 : 0) + " times in 5 ticks, not once");
+                Check(InTerminal(petLate, late.Handle), "A non-terminal foreground moved the pet away from the last terminal");
+                // a new terminal in front takes the pet; going back to the first one is noticed as a change too
+                var second = Fake("second", "wezterm-gui.exe", 500, 250, show: true);
+                front = second.Handle;
+                petLate.FollowTick();
+                Check(InTerminal(petLate, second.Handle), "A new foreground terminal did not take the pet");
+                front = late.Handle;
+                petLate.FollowTick();
+                Check(InTerminal(petLate, late.Handle), "Going back to the first terminal did not take the pet back");
+
+                // a non-terminal that is shown only later: not classified while hidden, classified exactly once after it is shown
+                var slowPlain = Fake("slow", "notepad.exe", 450, 180, show: false);
+                front = slowPlain.Handle;
+                for (var i = 0; i < 3; i++) petLate.FollowTick();
+                Check(!exeCalls.ContainsKey(slowPlain.Handle), "A window that is not shown was classified");
+                slowPlain.Show();
+                for (var i = 0; i < 3; i++) petLate.FollowTick();
+                Check(exeCalls.TryGetValue(slowPlain.Handle, out var slowCalls) && slowCalls == 1, "A window shown later was not classified exactly once");
+
+                // capture end: only the followed window starts the guard (guarding = 1 stands for a guard thread already running, so none is started here)
+                const int idle = 12345;
+                void Arm(Pet pet) { pet.guarding = 1; pet.guardUntil = idle; }
+                Arm(petLate);
+                petLate.GuardAfterCapture(plain.Handle);
+                Check(petLate.guardUntil == idle, "A capture end on another window started the guard");
+                petLate.GuardAfterCapture(IntPtr.Zero);
+                Check(petLate.guardUntil == idle, "A capture end with no window started the guard");
+                petLate.GuardAfterCapture(late.Handle);
+                Check(petLate.guardUntil != idle, "A capture end on the followed window did not start the guard");
+                Arm(petLate);
+                petLate.desktopMode = true;
+                petLate.GuardAfterCapture(late.Handle);
+                Check(petLate.guardUntil == idle, "A capture end started the guard on the desktop");
+                petLate.desktopMode = false;
+                Done(petLate);
+            }
+            finally
+            {
+                FollowNative.ExeOfWindow = oldExeOf;
+                FollowNative.ForegroundWindow = oldForeground;
+                Store.Settings = oldSettings;
+                foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
+            }
+            Console.WriteLine("PASS: the pet enters a foreground terminal that was not shown yet once it is, classifies a rejected foreground window once, and starts the layer guard on a capture end of the followed window only");
+        }
         // The right-click action menu is built from the character folder: an animation marked "hidden": true must not be listed, the same entry without it must be.
         public static void TestActionMenu(string id)
         {
@@ -1101,7 +1219,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
