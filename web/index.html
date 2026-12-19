@@ -1339,7 +1339,7 @@ function multiPose() {
 // 卡片跟真的多会话一样亮（忙碌按动画里她看的方向，忙不过来按左右哪张图），换别的姿态就收起（2026-11-24 用户反馈）
 let demo = null
 function demoCards() {
-  const want = !multi && !focusView.on && (pose === 'busy' || pose === 'swamped' || pose === 'swamped_left' || pose === 'swamped_right')
+  const want = !multi && (pose === 'busy' || pose === 'swamped' || pose === 'swamped_left' || pose === 'swamped_right')
   // 忙碌两张、忙不过来四张（和真的多会话一样：两个对话 / 三个以上），摆法同 refreshMulti
   const kind = pose === 'busy' ? 'busy' : 'swamped'
   if (!want || (demo && demo.kind !== kind)) {
@@ -1401,20 +1401,20 @@ function endMulti() {
 // ---- 焦点会话（插件在会话状态里写 focus / subagents，见 session-focus.js、minis.js）----
 // 只要有会话，就不再按「两个以上在干活就手忙脚乱」演，改成：
 //   主角演「当前会话」的状态：有会话报告过焦点时，是最近一次点到、停够 0.5 秒的那个；一个都没报告过（插件新开的会话 focus 是 unknown、旧插件没有 focus 字段）时，是最近有动静的那个（会话状态的 ts）；
-//   这个会话有子代理时换成「忙碌」动画（左右看），子代理各是一个小角色站在两侧；
+//   这个会话有子代理时，子代理各是一个小角色站在两侧；主角自己在读、写、搜、跑命令就演那个工作姿态，只是在等子代理（派活，或思考而且有子代理在跑）就播待机、照常抽随机小动作；
 //   别的在干活 / 等回答的会话缩成小卡片，横排在她头顶上方（最多 4 张，多的「+N」）；换当前会话时三处一起换到新会话。
 // 没有任何会话时 focusView.on 是 false。
 const FOCUS_DEBOUNCE = 500
 const FOCUS_CARDS = 4
-const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), minis: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
+const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), running: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
 // 主角只在等子代理：当前会话自己的姿态是派活，或是思考而且有子代理在跑（子代理的数据晚一步到，派活不看有没有子代理）。
 // 这时她自己没做事：aiActivity 不算干活，播待机、照常抽随机小动作（间隔、开关、频率都是闲置设置的），子代理小角色站在两侧；
 // 她自己在读、写、搜、跑命令时照演那个工作姿态，小角色照常显示。焦点模式每秒刷新 lastActive，有会话时她不会睡着
 function waitingOnSubagents() {
   const p = charState[charId]?.pose
-  return p === 'delegating' || (focusView.on && focusView.minis && p === 'thinking')
+  return p === 'delegating' || (focusView.on && focusView.running && p === 'thinking')
 }
-// 派活（原片里自带两个固定的小布偶）永远改播待机；等子代理时的思考也是待机
+// 派活（原片里自带两个固定的小布偶）播待机；等子代理时的思考也是待机
 function focusMainPose(p) {
   return p === 'delegating' || (p === 'thinking' && waitingOnSubagents()) ? 'idle' : p
 }
@@ -1456,7 +1456,7 @@ function refreshFocus() {
   const wasWaiting = waitingOnSubagents()
   focusView.sid = sid
   const subs = normalizeSubagents(e?.subagents)
-  focusView.minis = subs.length > 0
+  focusView.running = subs.some(x => !x.done)
   Minis.sync(subs)
   focusDrive(sid, e, kind, switched, nowS)
   if (wasWaiting !== waitingOnSubagents() && !switched) handBack()
@@ -1494,7 +1494,7 @@ function startFocus() {
 function endFocus() {
   clearTimeout(focusView.timer)
   const wasWaiting = waitingOnSubagents()
-  focusView.on = false; focusView.sid = null; focusView.driven = null; focusView.minis = false
+  focusView.on = false; focusView.sid = null; focusView.driven = null; focusView.running = false
   Minis.clear()
   focusCards({}, null, 0)
   if (wasWaiting && !waitingOnSubagents()) handBack()

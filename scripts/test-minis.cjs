@@ -270,11 +270,16 @@ function manifest() {
         await sleep(400)
         assert.equal(await page.evaluate(() => pose), 'reading', 'her own work pose is played and no small action interrupts it')
         assert.equal(await minisCount(page), 1)
-        // 工作姿态换成「思考」（子代理还在跑）：改播待机；子代理收工、她又在思考：回到思考
+        // 工作姿态换成「思考」（子代理还在跑）：播待机；子代理撤光、她又在思考：回到思考
         await feed(page, [sess('A', 'thinking', 'focused', { subs: [{ id: 'a1', pose: 'running' }] })])
         await waitPose(page, 'idle')
         await feed(page, [sess('A', 'thinking', 'focused', { subs: [] })])
         await waitPose(page, 'thinking')
+        // 子代理都已完成（done，小角色还会站 5 秒）：没有在跑的，她自己在思考
+        await feed(page, [sess('A', 'thinking', 'focused', { subs: [{ id: 'a1', pose: 'happy', done: true }] })])
+        await page.waitForFunction(() => Minis.state().length === 1)
+        await waitPose(page, 'thinking')
+        assert.equal(await page.evaluate(() => aiActivity()), 'work', 'only done subagents: she is not waiting, thinking counts as work')
         await page.close()
       }
       // (4) 派活、没有子代理数据：待机，不播派活（8 段另验不同焦点数据下的播放记录）；(5) 没有示意卡片
@@ -502,6 +507,7 @@ function manifest() {
 
     // ---- 8b. 焦点模式下不摆示意卡片（#cards 里的 demoCards），只有真的其他会话才在 #cardrow 出小卡片 ----
     {
+      // 这些会话状态都到不了 busy（派活播待机），所以不会有示意卡片；右键「忙碌」摆示意卡片不看焦点模式
       const demoCount = page => page.evaluate(() => document.querySelectorAll('#cards > .scard').length)
       const withSubs = await boot()
       await feed(withSubs, [sess('A', 'delegating', 'focused', { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }] })])
