@@ -301,6 +301,7 @@ function dropVideo(url) {
 function videosInUse() {
   const used = new Set()
   for (const s of [sheet, fading]) if (s?.video && s.canvas?.tagName === 'VIDEO' && s.canvas.src) used.add(s.canvas.src)
+  if (typeof Minis !== 'undefined') for (const src of Minis.srcsInUse()) used.add(src)   // 子代理小角色（minis.js）挂着的
   return used
 }
 function trimVideos() {

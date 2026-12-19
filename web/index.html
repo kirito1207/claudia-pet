@@ -72,6 +72,20 @@ html.frozen *, html.frozen *::before, html.frozen *::after { animation-play-stat
 .scard.ask { animation: cardBounce .9s ease-in-out infinite; }
 @keyframes cardShake { 25% { translate: -4px 0; } 75% { translate: 4px 0; } }
 @keyframes cardBounce { 50% { translate: 0 -5px; } }
+/* 焦点会话：子代理小角色站在主角两侧（minis.js），其他在干活的会话缩成小卡片横排在她头顶上方（一排最多 4 张，多的「+N」） */
+#minis { position: absolute; inset: 0; pointer-events: none; }
+.mini { position: absolute; opacity: 0; transition: opacity .4s ease; }
+.mini.on { opacity: 1; }
+.mini video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; transition: opacity .18s ease; }
+.mini video.on { opacity: 1; }
+#minimore, #cardmore { padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.9); color: #4a2418;
+  font: bold 11px/16px sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.15); opacity: 0; transition: opacity .3s; }
+#minimore { position: absolute; left: 270px; top: 200px; }
+#minimore.on, #cardmore.on { opacity: 1; }
+#cardmore:empty { display: none; }
+#cardrow { position: absolute; left: 0; right: 0; top: 4px; height: 46px; display: flex; justify-content: center; align-items: flex-end; gap: 3px; }
+.scard.row { position: relative; flex: none; width: 54px; height: 44px; transition: opacity .35s ease, transform .35s ease; }
+html.cardrow #bubble:not(.hide) { transform: translateY(-6px); }
 #more { position: absolute; right: 2px; bottom: 6px; padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.9); color: #4a2418;
   font: bold 11px/16px sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.15); opacity: 0; transition: opacity .3s; }
 #more.on { opacity: 1; }
@@ -202,9 +216,10 @@ html.no-name #caption { display: none; }
   <div id="bubble" class="hide"></div>
   <div id="stage">
     <div id="aura"></div><div id="shadow"></div>
+    <div id="minis"></div><div id="minimore"></div>
     <div id="impact"><div id="body"><img id="a" class="on"><img id="b"><img id="blink"><canvas class="sheet" id="sheetA"></canvas><canvas class="sheet" id="sheetB"></canvas><video class="sheet" id="videoA" muted playsinline preload="auto"></video><video class="sheet" id="videoB" muted playsinline preload="auto"></video></div></div>
     <div id="fx"></div>
-    <div id="cards"><div id="more"></div></div>
+    <div id="cards"><div id="more"></div><div id="cardrow"><div id="cardmore"></div></div></div>
     <div id="poof"><i style="--dx:-60px;--dy:-30px"></i><i style="--dx:55px;--dy:-35px"></i><i style="--dx:-45px;--dy:40px"></i><i style="--dx:50px;--dy:35px"></i><i style="--dx:0;--dy:-60px"></i></div>
   </div>
   <div id="foot"><div id="caption"></div><div id="quota"></div></div>
@@ -230,7 +245,9 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 <script src="click-sequence.js"></script>
 <script src="motion-mood.js"></script>
 <script src="tumble.js"></script>
+<script src="session-focus.js"></script>
 <script src="sheet-player.js"></script>
+<script src="minis.js"></script>
 <script>
 // Claudia 画面：由 Windows 外壳（Claudia.exe）调用这几个函数
 //   init(manifest)          角色清单（characters/*/character.json + 立绘）
@@ -355,6 +372,7 @@ function setFx(p, instant) {
 }
 let cutNext = false   // 为 true 时这次换图硬切、不交叉淡入（碰边后直接发火，见 tumbleAngryBack）
 function setPose(p, instant) {
+  p = focusMainPose(p)
   if (p === pose) return
   if (walking && p !== walking.pose) stopWalk()   // 走着走着换了别的状态：停下
   if (exiting && p !== exiting.pose) cancelExit()   // 离场动作演到一半被拖动、碰边等直接换走
@@ -747,6 +765,7 @@ function clipLines() {
 function show(p, urgent) {
   if (farewellLine !== null) return   // 正在道别：Claude 的工作事件先不打断
   if (p === 'idle') p = restPose()   // Claude 发来「闲着」时也要看额度：快用完了就是累的样子
+  p = focusMainPose(p)
   if (!userShowing && p !== pose && pose === holdPose && Date.now() < holdUntil && !HOLD_BREAKERS.has(p)) {   // 派活的第一圈还没播完（holdFirstCycle）
     clearTimeout(pending); pending = characterTimeout(() => show(p, true), holdUntil - Date.now()); return
   }
@@ -1215,6 +1234,7 @@ function currentSessions() {
   return Object.fromEntries(out)
 }
 function refreshMulti() {
+  if (refreshFocus()) return   // 有焦点数据：按焦点会话演，不走下面的四角卡片
   const map = currentSessions(), now = Date.now() / 1000
   const live = Object.entries(map).map(([sid, e]) => [sid, e, sessionKind(e, now)]).filter(x => x[2])
   const busy = live.filter(x => x[2] === 'work' || x[2] === 'ask').length
@@ -1386,7 +1406,128 @@ function endMulti() {
   motionMood.attempt()
 }
 
+// ---- 焦点会话（插件在会话状态里写 focus / subagents，见 session-focus.js、minis.js）----
+// 有任何一个会话带焦点数据时，不再按「两个以上在干活就手忙脚乱」演，改成：
+//   主角演「当前会话」（最近一次点到、停够 0.5 秒的那个）的状态；这个会话有子代理时换成「忙碌」动画（左右看），子代理各是一个小角色站在两侧；
+//   别的在干活 / 等回答的会话缩成小卡片，横排在她头顶上方（最多 4 张，多的「+N」）；切换焦点时三处一起换到新会话。
+// 没有任何会话带焦点数据（旧插件）时 focusView.on 一直是 false，全部走原来的多会话逻辑。
+const FOCUS_DEBOUNCE = 500
+const FOCUS_CARDS = 4
+const FOCUS_BUSY_FROM = new Set(['idle', 'listening', 'thinking', 'reading', 'writing', 'searching', 'running', 'delegating'])   // 有子代理在跑时主角改播「忙碌」的姿态
+const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), minis: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
+// 主角在焦点模式下的姿态：派活（动画里自带两个小布偶）和有子代理小角色时都改播「忙碌」；没有忙碌动画就照旧
+function focusMainPose(p) {
+  if (!focusView.on || !p) return p
+  if ((p === 'delegating' || (focusView.minis && FOCUS_BUSY_FROM.has(p))) && anim('busy')) return 'busy'
+  return p
+}
+// 同一个事件的去重：只看姿态和事件，不看 ts（插件每次焦点变化也会刷新 ts，不能当成新事件重演）
+const focusKey = s => `${s.pose}:${s.event || ''}`
+// 外壳从 claude-state.json 交来的状态：只收当前会话写的；和会话文件里同一个事件只演一次（claude-state 多带 after，要补上）
+function focusAccepts(s) {
+  if (!s.sid || s.sid !== focusView.sid) return false
+  const d = focusView.driven
+  if (d && d.sid === s.sid && d.key === focusKey(s) && !(s.after && !d.after)) return false
+  focusView.driven = { sid: s.sid, key: focusKey(s), kind: sessionKind(s, Date.now() / 1000) || 'work', after: !!s.after }
+  return true
+}
+function normalizeSubagents(list) {
+  if (!Array.isArray(list)) return []
+  const out = [], seen = new Set()
+  for (const x of list) {
+    const id = x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, pose: typeof x.pose === 'string' && x.pose ? x.pose : 'thinking', done: x.done === true })
+  }
+  return out
+}
+function refreshFocus() {
+  clearTimeout(focusView.timer)
+  if (!charId) return false
+  const map = currentSessions(), now = Date.now(), nowS = now / 1000
+  const r = focusView.tracker.observe(Object.entries(map), now)
+  if (!r.on) { if (focusView.on) endFocus(); return false }
+  if (!focusView.on) startFocus()
+  focusView.timer = setTimeout(refreshFocus, r.wait > 0 ? Math.min(1000, r.wait + 20) : 1000)
+  if (farewellLine !== null) return true
+  lastActive = Date.now()
+  const sid = r.sid, e = sid ? map[sid] : null, kind = e ? sessionKind(e, nowS) : null
+  const switched = sid !== focusView.sid
+  const hadMinis = focusView.minis
+  focusView.sid = sid
+  const subs = normalizeSubagents(e?.subagents)
+  focusView.minis = subs.length > 0
+  Minis.sync(subs)
+  focusDrive(sid, e, kind, switched, nowS)
+  if (hadMinis !== focusView.minis && !switched && (pose === 'busy' || FOCUS_BUSY_FROM.has(pose))) show(restPose(), true)
+  focusCards(map, sid, nowS)
+  return true
+}
+// 主角演当前会话：换了会话就马上换过去；同一个会话里只在出现新事件时演，闲下来（卡住 / 过期）回待机
+function focusDrive(sid, e, kind, switched, nowS) {
+  const key = e && kind ? focusKey(e) : 'idle'
+  const d = focusView.driven
+  if (!switched && d && d.sid === sid && d.key === key) return
+  const prev = d
+  focusView.driven = { sid, key, kind, after: false }
+  if (!switched && !kind && prev?.sid === sid && (prev.kind === 'done' || prev.kind === 'error')) return   // 开心 / 出错的短动作自己会退回去
+  const s = kind ? { ...e, sid } : { pose: 'idle', event: '', tool: '', ts: nowS, sid }
+  if (switched) {
+    s.event = ''
+    charState[charId] = s
+    clearTimeout(thinkTimer); clearTimeout(revertTimer)
+    watchStuck()
+    exitedFrom = pose   // 换会话不等她把上一个动画的收尾演完
+    show(s.pose, true)
+  } else {
+    focusView.feeding = true
+    try { applyCharState(charId, s) } finally { focusView.feeding = false }
+  }
+}
+function startFocus() {
+  if (multi) endMulti()
+  if (demo) { const p = pose; pose = null; demoCards(); pose = p }
+  focusView.on = true
+  focusView.sid = null; focusView.driven = null
+}
+function endFocus() {
+  clearTimeout(focusView.timer)
+  focusView.on = false; focusView.sid = null; focusView.driven = null; focusView.minis = false
+  Minis.clear()
+  focusCards({}, null, 0)
+  if (pose === 'busy') show(restPose(), true)
+}
+// 其他在干活 / 等你回答的会话：小卡片横排在头顶上方，先来的在前
+function focusCards(map, sid, nowS) {
+  const live = Object.entries(map).filter(([k, e]) => k !== sid && ['work', 'ask'].includes(sessionKind(e, nowS)))
+  for (const [k] of live) if (!focusView.order.includes(k)) focusView.order.push(k)
+  focusView.order = focusView.order.filter(k => live.some(x => x[0] === k))
+  const shown = focusView.order.slice(0, FOCUS_CARDS), row = $('cardrow')
+  for (const [k, c] of focusView.cards) if (!shown.includes(k)) { c.el.classList.remove('on'); setTimeout(() => c.el.remove(), 400); focusView.cards.delete(k) }
+  for (const k of shown) {
+    const e = map[k]
+    let c = focusView.cards.get(k)
+    if (!c) {
+      c = { el: document.createElement('div'), pose: null, shownAt: 0 }
+      c.el.className = 'scard row'; c.el.dataset.sid = k; c.el.innerHTML = '<svg></svg><div class="badge">✓</div>'
+      focusView.cards.set(k, c)
+      row.insertBefore(c.el, $('cardmore'))
+      requestAnimationFrame(() => c.el.classList.add('on'))
+    }
+    c.el.classList.toggle('ask', sessionKind(e, nowS) === 'ask')
+    setCardPose(c, e.pose)
+  }
+  const inDom = [...row.querySelectorAll('.scard')].map(el => el.dataset.sid).filter(k => shown.includes(k))
+  if (inDom.join() !== shown.join()) for (const k of shown) row.insertBefore(focusView.cards.get(k).el, $('cardmore'))
+  const extra = focusView.order.length - shown.length
+  $('cardmore').textContent = extra > 0 ? `+${extra}` : ''
+  $('cardmore').classList.toggle('on', extra > 0)
+  document.documentElement.classList.toggle('cardrow', shown.length > 0)
+}
+
 function applyCharState(id, s) {
+  if (id === charId && focusView.on && !focusView.feeding && !focusAccepts(s)) return   // 焦点模式：别的会话写的状态不管她
   charState[id] = s
   if (id !== charId || !s.pose) return
   clickSequence.cancel()
