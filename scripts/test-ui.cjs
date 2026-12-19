@@ -7,15 +7,16 @@ const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
 const Appearance = require('../web/appearance.js');
 const TextSize = require('../web/text-size.js');
-// 文字大小显示 100% = 实际 1.4 倍（web/text-size.js）：默认（锁着、人物 100%）k = 1.4；显示值夹在 0.5–1.2；锁着时显示的是人物大小
+// 文字大小显示 100% = 实际 1.4 倍（web/text-size.js）：默认（锁着、人物 100%）k = 1.4；显示值夹在 0.6–1.6（同人物大小）；锁着时显示的是人物大小
 assert.equal(TextSize.TEXT_BASE, 1.4);
 assert.equal(TextSize.layout(1, TextSize.effectiveText(1, 1, true)).k, 1.4);
 assert.equal(TextSize.layout(1.6, TextSize.effectiveText(1.6, 1, true)).k, 1.4, 'locked text follows the character at any size');
 assert.equal(TextSize.effectiveText(1, 1, false), 1.4);
 assert.equal(TextSize.effectiveText(1, undefined, false), 1.4, 'no stored text size is 100%');
 assert.equal(TextSize.effectiveText(1, 1.2, false), 1.4 * 1.2);
-assert.equal(TextSize.effectiveText(1, 9, false), 1.4 * 1.2, 'shown text size is clamped to 120%');
-assert.equal(TextSize.effectiveText(1, 0.1, false), 1.4 * 0.5, 'shown text size is clamped to 50%');
+assert.equal(TextSize.effectiveText(1, 1.6, false), 1.4 * 1.6);
+assert.equal(TextSize.effectiveText(1, 9, false), 1.4 * 1.6, 'shown text size is clamped to 160%');
+assert.equal(TextSize.effectiveText(1, 0.1, false), 1.4 * 0.6, 'shown text size is clamped to 60%');
 assert.equal(TextSize.effectiveText(1, 'x', false), 1.4, 'garbage is 100%');
 assert.deepEqual([TextSize.shownText(1.3, 0.8, true), TextSize.shownText(1.3, 0.8, false)], [1.3, 0.8]);
 assert.deepEqual(TextSize.layout(1, 1.4), { k: 1.4, w: 524, h: 441, foot: 87 }, 'the default canvas');
@@ -137,17 +138,28 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await haloSwitch.isChecked(), true);
     await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
     assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
-    // 文字大小：滑块 50%–120%；锁着显示人物大小；点锁解开后文字大小等于当前人物大小（实际大小不变）
+    // 文字大小：滑块 60%–160%；锁着显示人物大小；点锁解开后文字大小等于当前人物大小（任何人物大小下实际大小不变）
     await page.evaluate(s => setState({ ...s, quotaStyle: undefined }), state);
-    assert.deepEqual(await page.evaluate(() => [$('textSize').min, $('textSize').max, $('textSizeVal').textContent]), ['0.5', '1.2', '100%']);
-    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 1.2 }), state);
-    assert.equal(await page.locator('#textSizeVal').textContent(), '120%');
-    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 0.5 }), state);
-    assert.equal(await page.locator('#textSizeVal').textContent(), '50%');
+    assert.deepEqual(await page.evaluate(() => [$('textSize').min, $('textSize').max, $('textSizeVal').textContent]), ['0.6', '1.6', '100%']);
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 1.6 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '160%');
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 0.6 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '60%');
     await page.evaluate(s => setState({ ...s, size: 0.8 }), state);
     await sent();
     await page.locator('#textLink').click();
     assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textSize', value: 0.8 }], 'unlocking keeps the text where it is: shown value = character size');
+    // 人物 150%（超过旧的 120% 上限）锁着：滑块和标签都是 150%，点锁送出 150%，解开后滑块和标签仍是 150%，实际文字（1.4 × 显示值）不变
+    await page.evaluate(s => setState({ ...s, size: 1.5 }), state);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').value, $('textSizeVal').textContent]), ['1.5', '150%']);
+    await sent();
+    await page.locator('#textLink').click();
+    const unlocked = await sent();
+    assert.deepEqual(unlocked, [{ cmd: 'set', key: 'textSize', value: 1.5 }], 'unlocking at character size 150% posts 1.5');
+    const shellKeeps = TextSize.shownText(1.5, unlocked[0].value, false);   // 外壳存下来的显示值（夹进 0.6–1.6）
+    assert.equal(TextSize.effectiveText(1.5, shellKeeps, false), TextSize.effectiveText(1.5, undefined, true), 'unlocking at 150% keeps the actual text size');
+    await page.evaluate(([s, kept]) => setState({ ...s, size: 1.5, textLinked: false, textSize: kept }), [state, shellKeeps]);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').value, $('textSizeVal').textContent]), ['1.5', '150%'], 'the unlocked slider still reads 150%');
     await page.evaluate(s => setState(s), state);
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();

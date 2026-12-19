@@ -308,15 +308,15 @@ function manifest() {
       await page.close()
     }
 
-    // ---- 7b. 气泡和小卡片行：文字大小显示 50%–120%（实际 0.7–1.68 倍）下，三行的气泡都不碰小卡片行、也不出画布顶 ----
+    // ---- 7b. 气泡和小卡片行：文字大小显示 60%–160%（实际 0.84–2.24 倍）下，三行的气泡都不碰小卡片行、也不出画布顶 ----
     {
       const page = await boot()
       await feed(page, [sess('A', 'thinking', 'focused'), sess('B', 'writing', 'blurred')])
       await page.waitForFunction(() => document.querySelectorAll('#cardrow .scard.on').length === 1, null, { timeout: 8000 })
-      for (const shown of [0.5, 0.7, 1, 1.2]) {   // 设置里显示的文字大小；k = 1.4 × 它
-        const L = TextSize.layout(1, TextSize.effectiveText(1, shown, false)), k = L.k
+      for (const size of [1, 0.6]) for (const shown of [0.6, 0.7, 1, 1.2, 1.6]) {   // 人物大小和设置里显示的文字大小；k = 1.4 × 文字 ÷ 人物
+        const L = TextSize.layout(size, TextSize.effectiveText(size, shown, false)), k = L.k
         await page.setViewportSize({ width: L.w, height: L.h })   // 视口 = 画布，页面不缩放
-        await page.evaluate(shown => { setSizes(1, shown, false); say('Reading the files first, then running the tests again to check that the layout holds') }, shown)
+        await page.evaluate(([size, shown]) => { setSizes(size, shown, false); say('Reading the files first, then running the tests again to check that the layout holds') }, [size, shown])
         await sleep(900)   // 小卡片的缩放过渡 .35 秒
         const r = await page.evaluate(() => {
           const b = $('bubble').getBoundingClientRect(), cs = getComputedStyle($('bubble')), k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k'))
