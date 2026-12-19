@@ -4,6 +4,8 @@
 
 这些素材来自 [CrossPet](https://github.com/lokicorvus/crosspet) v1.3.8（lokicorvus），立绘和台词文件与原版一致，只把 `character.json` 里的默认名字从「Claude」改成了「claudia」，并删去了不再使用的贴边立绘。按 CrossPet 的说明，立绘由 CrossPet 用 AI 生图工具绘制，形象参考社区流行的 Claude 娘设定（如 [ai-school-op](https://github.com/lshhhhhhh/ai-school-op)、[openpet-ai-girls](https://github.com/AwesomeHou/openpet-ai-girls)），社区设定最初的作者未确认。素材沿用 CC BY-NC-SA 4.0：可以转载、改编，但须署名、不得商用，改编后按同一协议发布。立绘中的 Clawd 玩偶是 Anthropic 的形象，相关权利归 Anthropic。完整来源和授权见本目录的 [LICENSE.md](LICENSE.md) 及项目 [NOTICE.md](../NOTICE.md)。
 
+台词不写在 `character.json` 里，按语言放在同目录的 `lines.zh-CN.json`、`lines.zh-TW.json`、`lines.en.json`，每份有 `greeting`、`lines`（姿态到台词列表）、`clipLines`（视频文件名到台词列表）。三份的键必须一致（`node scripts/test-i18n.cjs` 检查）；还没翻译的文件带 `"_todo": true`，内容先沿用 zh-CN。用户语言的表里缺的姿态，用 zh-CN 的；自己加的角色在 `character.json` 里写 `lines`、`greeting`、`clipLines` 也照用，对所有语言一视同仁。
+
 `LICENSE.md` 是原始授权文档，保留了原项目全部角色的来源表；当前 claudia-pet 包含的角色以本目录实际文件为准。不要把原作者和授权记录当作无用品牌信息删除。
 
 碰边动作立绘（`bonk`、`bonk-2`、`bonk-3`、`stagger`、`stagger-2`、`stagger-3`、`faceplant`、`faceplant-2`、`fallen-1`、`fallen`、`fallen-2`，按 `character.json` 的 `frames` 顺序翻页播放）不是 CrossPet 原有的：它们以 CrossPet 的设计参考图、claude-pet 动作包的待机帧（比例）和旧碰边立绘或本套上一帧（姿势）为参考，在 OpenAI Codex 中生成，再用 `scripts/prepare-sprites.py` 统一大小、对齐。同样沿用 CC BY-NC-SA 4.0，提示词见 [docs/prompts/碰边补帧/](../docs/prompts/碰边补帧/)。`character.json` 里这几个动作的台词（`bonk`、`stagger`、`fallen`、`faceplant`、倒地后站回去时说的 `getup`、带 `Angry` 后缀的生气版和 `tumbleAsk`），以及点击反应「傲娇」的 `pout`（2026-11-06 Claude 起草，用户未审），也是本项目新写的，其余台词与 CrossPet 原版一致。

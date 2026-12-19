@@ -85,7 +85,7 @@ namespace Claudia
             if (updateToSay != null && ready && !concealed && !userHidden && !Paused)
             {
                 var v = updateToSay; updateToSay = null;
-                Js($"say({Q($"有新版本 {v} 啦，去设置「关于」里看看～")})");
+                Js($"say({Q(Loc.T("pet.updateAvailable", ("version", v)))})");
                 var d = UpdateCheck.Load(); d["notified"] = v; UpdateCheck.Save(d);   // 同一个版本只说一次
             }
             if (updateChecking || !Store.AppOn("checkUpdates")) return;

@@ -1,0 +1,235 @@
+[
+ {
+  "id": "daily",
+  "actions": [
+   "idle",
+   "hum",
+   "stretch",
+   "yawn",
+   "sleeping",
+   "clawd"
+  ]
+ },
+ {
+  "id": "work",
+  "actions": [
+   "listening",
+   "thinking",
+   "reading",
+   "searching",
+   "writing",
+   "running",
+   "delegating",
+   "compact",
+   "busy",
+   "swamped",
+   "asking",
+   "sorry"
+  ]
+ },
+ {
+  "id": "mood",
+  "actions": [
+   "happy",
+   "proud",
+   "surprised",
+   "oops",
+   "annoyed",
+   "puffed",
+   "redhot",
+   "sulk",
+   "coaxed",
+   "forgiven"
+  ]
+ },
+ {
+  "id": "interact",
+  "actions": [
+   "pat",
+   "pout",
+   "bye",
+   "bonk",
+   "stagger",
+   "fallen",
+   "faceplant",
+   "dizzy"
+  ]
+ },
+ {
+  "id": "greet",
+  "actions": [
+   "greet_morning",
+   "greet_noon",
+   "greet_afternoon",
+   "greet_evening",
+   "greet_night"
+  ]
+ },
+ {
+  "id": "fidget",
+  "actions": [
+   "look",
+   "tap",
+   "cube",
+   "bubbles",
+   "pen_spin",
+   "finger_count",
+   "nails",
+   "scratch",
+   "eye_rub",
+   "tummy",
+   "toes",
+   "leg_bounce",
+   "hand_flick",
+   "wrist_roll"
+  ]
+ },
+ {
+  "id": "claudeMeme",
+  "actions": [
+   "token",
+   "mutter",
+   "mutter_lazy",
+   "abacus",
+   "gamer"
+  ]
+ },
+ {
+  "id": "talent",
+  "actions": [
+   "cards",
+   "dove",
+   "flower",
+   "bookspirit",
+   "animals",
+   "butterflies",
+   "juggle",
+   "flute",
+   "violin",
+   "leaf_flute",
+   "glass_harp",
+   "air_guitar",
+   "music_box",
+   "woodfish",
+   "dance_skirt",
+   "dance_otaku",
+   "dance_swing",
+   "curtsy",
+   "dressup"
+  ]
+ },
+ {
+  "id": "play",
+  "actions": [
+   "toycar",
+   "update",
+   "watergun",
+   "gomoku",
+   "top",
+   "cat",
+   "shuttlecock",
+   "rockinghorse",
+   "pagebeat",
+   "detective",
+   "jenga",
+   "dandelion",
+   "forehead_flick",
+   "bubble_wrap",
+   "skip_stone",
+   "diabolo",
+   "hat_toss",
+   "apple_toss",
+   "dice",
+   "cats_cradle",
+   "shadow_step",
+   "umbrella_spin",
+   "plate_spin"
+  ]
+ },
+ {
+  "id": "craft",
+  "actions": [
+   "beads",
+   "paper_boat",
+   "clay",
+   "ink",
+   "grasshopper"
+  ]
+ },
+ {
+  "id": "food",
+  "actions": [
+   "rice",
+   "onigiri",
+   "soup",
+   "fishbone",
+   "hotpot",
+   "crab",
+   "snack",
+   "chocolate",
+   "pudding",
+   "cracker",
+   "honey",
+   "sweet_potato",
+   "chestnut",
+   "corn",
+   "watermelon",
+   "shaved_ice",
+   "soda"
+  ]
+ },
+ {
+  "id": "festival",
+  "actions": [
+   "fest_newyear",
+   "laba",
+   "fest_spring",
+   "fest_lantern",
+   "qingtuan",
+   "fest_dragonboat",
+   "qixi",
+   "zhongyuan",
+   "fest_midautumn",
+   "chongyang",
+   "chongyanggao",
+   "fest_halloween",
+   "fest_christmas"
+  ]
+ },
+ {
+  "id": "season",
+  "actions": [
+   "kite",
+   "raindrop",
+   "clear_umbrella",
+   "windy",
+   "sunshade",
+   "fan",
+   "cicada",
+   "leaves",
+   "hand_warmer",
+   "warm_breath",
+   "snowflake",
+   "snow_step"
+  ]
+ },
+ {
+  "id": "walk",
+  "actions": [
+   "walk_crab",
+   "walk_float",
+   "run_left"
+  ]
+ },
+ {
+  "id": "quota",
+  "actions": [
+   "quota_full",
+   "quota_jingle",
+   "quota_count",
+   "quota_empty",
+   "quota_broke",
+   "tired"
+  ]
+ }
+]

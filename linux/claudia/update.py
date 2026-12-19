@@ -9,7 +9,7 @@ import json
 import threading
 import urllib.request
 
-from . import store
+from . import i18n, store
 
 API = "https://api.github.com/repos/kirito1207/claudia-pet/releases/latest"
 RELEASES_PAGE = "https://github.com/kirito1207/claudia-pet/releases/latest"
@@ -74,10 +74,10 @@ def fetch(done):
                                                        "Accept": "application/vnd.github+json"})
             with urllib.request.urlopen(req, timeout=15) as r:
                 release = parse(r.read(1_000_000).decode("utf-8", "replace"))
-            done(release, None if release else "没认出最新版本号")
+            done(release, None if release else i18n.t("update.noVersion"))
         except Exception as e:   # 网络、证书、HTTP 错误都一样：记下原因，下次再问
             code = getattr(e, "code", None)
-            done(None, f"GitHub 回了 {code}" if code else f"没连上 GitHub（{e}）")
+            done(None, i18n.t("update.httpStatus", status=code) if code else i18n.t("update.noConnection", error=e))
     threading.Thread(target=run, daemon=True, name="update-check").start()
 
 

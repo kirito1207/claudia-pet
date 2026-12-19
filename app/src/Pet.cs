@@ -138,7 +138,7 @@ namespace Claudia
                     ready = false;
                     if (!a.IsSuccess) { Store.Log("桌宠页面加载失败: " + a.WebErrorStatus); return; }
                     LoadCharacters();
-                    await core.ExecuteScriptAsync($"init({ManifestJson}); setCharacter({Q(current)}, true); setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setQuotaStyle({Q(QuotaStyle)}); setAppearance({Store.Json.Serialize(Appearance.Stored(Store.Settings))}); setBehavior({Store.Json.Serialize(BehaviorState())}); setPointerBridge(true)");   // 鼠标由网页交给外壳（见 HandlePointer）
+                    await core.ExecuteScriptAsync($"init({ManifestJson}); setLanguage({Q(Loc.Current)}); setCharacter({Q(current)}, true); setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setQuotaStyle({Q(QuotaStyle)}); setAppearance({Store.Json.Serialize(Appearance.Stored(Store.Settings))}); setBehavior({Store.Json.Serialize(BehaviorState())}); setPointerBridge(true)");   // 鼠标由网页交给外壳（见 HandlePointer）
                     // 刚更新完（上次打开的是别的版本）：让她说一声
                     var last = Store.Settings.TryGetValue("lastVersion", out var lv) ? lv as string : null;
                     // 「新功能」页看到哪一版了（设置里的小红点用）：没记过时，老用户按上次的版本算（有没看过的就亮），新安装按当前版本（不亮）。要在下面改掉 lastVersion 之前记
@@ -147,7 +147,7 @@ namespace Claudia
                     ready = true;
                     UpdateHitRects();
                     UpdatePageHidden();
-                    if (RenderRecovery.Ready()) tray?.ShowBalloonTip(6000, Store.AppName, "上次画面出了问题，现已重新打开。", Forms.ToolTipIcon.Info);
+                    if (RenderRecovery.Ready()) tray?.ShowBalloonTip(6000, Store.AppName, Loc.T("notice.renderRecovered"), Forms.ToolTipIcon.Info);
                     ApplySizes(anchor: Anchor.Corner);   // 解锁过文字大小的：按画布重设窗口，左上角不动（锁着的尺寸不变）
                     stamps.Clear();
                     Poll();
@@ -182,7 +182,7 @@ namespace Claudia
             catch (Exception e)
             {
                 Store.Log("WebView2 初始化失败: " + e);
-                MessageBox.Show("桌宠画面启动失败：\n" + e.Message + "\n\n日志：" + Path.Combine(Store.Data, "windows.log"), Store.AppName);
+                MessageBox.Show(Loc.T("dialog.webStartFailed", ("error", e.Message), ("log", Path.Combine(Store.Data, "windows.log"))), Store.AppName);
             }
         }
 

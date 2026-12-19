@@ -137,10 +137,13 @@ namespace Claudia
             else if (what == "show") { ApplyHidden(false); SetConcealed(false); }
             else if (what == "quit") Leave();
         }
-        /// <summary>共用设置（快捷键、通知、鼠标穿透）重读一遍、照着来</summary>
+        /// <summary>共用设置（快捷键、通知、鼠标穿透、界面语言）重读一遍、照着来</summary>
         public void HubAppChanged()
         {
             Store.LoadApp();
+            Loc.Reload();
+            Js($"setLanguage({Q(Loc.Current)})");   // 网页没换语言就什么也不做
+            settings?.Retitle();
             if (Host != null) Host.ForcePassThrough = concealed || ClickThrough;
             UpdateDeskLayer();   // 待在桌面上时的层级
             if (isLeader) RegisterHideHotKey();

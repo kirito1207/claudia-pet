@@ -12,6 +12,8 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+from . import i18n
+
 APP_NAME = "claudia-pet"
 # 网页从两个「主机」读文件：claudia://app/（安装目录/web）和 claudia://data/characters/…（安装目录或数据目录的立绘），见 web.py
 SCHEME = "claudia"
@@ -203,7 +205,7 @@ def free_pet_id(usable):
 
 
 # ---------------- 所有桌宠共用的设置（2026-11-27）----------------
-# 隐藏快捷键、三项任务通知、鼠标穿透、待在桌面上时的层级不跟着某一只走：放在 app.json。第一次从原来第一只的设置里搬过来
+# 隐藏快捷键、三项任务通知、鼠标穿透、待在桌面上时的层级、界面语言不跟着某一只走：放在 app.json。第一次从原来第一只的设置里搬过来
 APP_FILE = DATA / "app.json"
 APP_KEYS = ("hideHotkey", "notifyResults", "notifyWaiting", "notifyBackgroundOnly", "clickThrough", "deskLayer", "checkUpdates")
 app = {}
@@ -220,6 +222,7 @@ def load_app():
         except OSError as e:
             log("保存共用设置失败: " + str(e))
     app = d
+    i18n.reload()   # 界面语言跟着设置里的 language
 
 
 def save_app(d=None):
@@ -236,16 +239,18 @@ def set_app(key, text):
     值按文字传：开关是 true / false。返回 (成没成, 没成的原因)；文件先写成功才换内存里的，写不进去就保留旧设置"""
     if key in ("notifyResults", "notifyWaiting", "notifyBackgroundOnly", "clickThrough", "checkUpdates"):
         if text not in ("true", "false"):
-            return False, "这一项设置没认出来"
+            return False, i18n.t("err.settingUnknown")
         value = text == "true"
     elif key == "hideHotkey" and text in ("p", "h", "off"):
         value = text
     elif key == "deskLayer" and text in ("top", "yield", "normal"):
         value = text
+    elif key == "language" and text in i18n.SETTINGS:
+        value = text
     else:
-        return False, "这一项设置没认出来"
+        return False, i18n.t("err.settingUnknown")
     if not save_app(dict(app, **{key: value})):
-        return False, "设置没能保存，还是原来的样子"
+        return False, i18n.t("err.settingNotSaved")
     app[key] = value
     return True, ""
 
@@ -543,6 +548,16 @@ def _videos(d):
     return {f.stem: _url(d.name, ANIM_DIR, f.name) for f in sorted(anim.glob("*.webm"), key=lambda f: f.name)}
 
 
+def _line_tables(directory):
+    """characters/<id>/lines.<语言>.json（台词表）：有哪几种语言的就给哪几种，网页按当前语言挑"""
+    tables = {}
+    for locale in i18n.LOCALES:
+        table = read_json(directory / f"lines.{locale}.json")
+        if table is not None:
+            tables[locale] = table
+    return tables
+
+
 def _read_character(directory):
     info = read_json(directory / "character.json")
     if info is None:
@@ -557,7 +572,7 @@ def _read_character(directory):
             isinstance(name, str) and (name in sheets or name in videos) for name in idle_sheets
         ):
             return None
-    info.update(poses=poses, blink=blink, blinkBase=blink_base, sheets=sheets, videos=videos)
+    info.update(poses=poses, blink=blink, blinkBase=blink_base, sheets=sheets, videos=videos, lineTables=_line_tables(directory))
     return info
 
 

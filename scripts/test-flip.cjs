@@ -2,6 +2,7 @@
 // 8 秒随机换图不插手、碰边整套播完回到待机。需要 Playwright（NODE_PATH 可指向自带运行时的 node_modules）和 Microsoft Edge。
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path'), assert = require('assert/strict');
+const { launchOptions } = require('./lib/i18n-test.cjs');
 const { pathToFileURL } = require('url');
 const dir = path.resolve(__dirname, '../characters/claude');
 const info = JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8'));
@@ -25,10 +26,10 @@ for (const steps of Object.values(Tumble.STEPS)) for (const [pose, ms] of steps)
 console.log('PASS: frames config (files, grouping, timings vs tumble steps)');
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await chromium.launch(launchOptions);
   try {
     for (const reduced of [false, true]) {
-      const page = await browser.newPage({ viewport: { width: 380, height: 362 }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.goto(pathToFileURL(path.resolve(__dirname, '../web/index.html')).href);

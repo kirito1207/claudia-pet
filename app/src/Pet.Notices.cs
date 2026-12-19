@@ -16,9 +16,8 @@ namespace Claudia
             var enabled = Store.AppOn(kind == "waiting" ? "notifyWaiting" : "notifyResults");
             if (!taskNotices.Accept(id, kind, timestamp, NoticeNow, enabled,
                 claudePids.Contains(Native.ForegroundPid()), Store.AppOn("notifyBackgroundOnly"))) return;
-            var title = kind == "waiting" ? "Claude 需要你确认" : kind == "error" ? "Claude 任务出错" : "Claude 任务已完成";
-            var text = kind == "waiting" ? "有授权申请或问题等待你处理，回到 Claude 看一下吧。" :
-                kind == "error" ? "这一轮未能正常完成，请回到 Claude 查看。" : "这一轮工作已结束，可以回到 Claude 查看结果。";
+            var (title, text) = kind == "waiting" ? (Loc.T("notice.waiting.title"), Loc.T("notice.waiting.text")) :
+                kind == "error" ? (Loc.T("notice.error.title"), Loc.T("notice.error.text")) : (Loc.T("notice.complete.title"), Loc.T("notice.complete.text"));
             tray?.ShowBalloonTip(6000, title, text, kind == "error" ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
         }
         void NoticeFromState(Dictionary<string, object> state)

@@ -50,7 +50,7 @@ import time
 
 from gi.repository import GLib
 
-from . import store
+from . import i18n, store
 
 ACTIONS = ("mode", "rename", "dismiss")
 
@@ -511,17 +511,17 @@ class HubServer:
         reply = reply or (lambda ok, error="": self.api.hub_notice(error) if not ok and error else None)
         sender = sender or self.self_id
         if not self.roster_known and (op in ("add", "leave") or (op == "pet" and action == "dismiss")):
-            return reply(False, "还没读到多开名单，等一下再试")   # 这几样要改名单：没读到就改会把别的几只冲掉
+            return reply(False, i18n.t("hub.rosterUnknown"))   # 这几样要改名单：没读到就改会把别的几只冲掉
         ids = self.members()
         if op == "add":
             if len(ids) >= store.MAX_PETS:
-                return reply(False, f"已经有 {len(ids)} 只了，家里住不下啦")
+                return reply(False, i18n.t("hub.full", count=len(ids)))
             # 刚送走的那只还在挥手、占着它的编号：跳过还在跑的编号，不然新进程拿不到锁、起不来；都被占着就先不加
             now = time.monotonic()
             new = store.free_pet_id(lambda i: i not in ids and not self.api.hub_running(i)
                                     and self.adds.free(i, now, self.ADD_WAIT_MS / 1000))
             if not new:
-                return reply(False, "刚送走的那只还在挥手，等它走了再试")
+                return reply(False, i18n.t("hub.slotBusy"))
             if new != "main":   # 这个编号以前用过、又送走了：旧设置不留给新来的（main 的设置在最上层，不删）
                 try:
                     (store.DATA / "pets" / new / "settings.json").unlink()
@@ -532,19 +532,19 @@ class HubServer:
             # 它连上来报到之前名单就先按要它待的地方显示（不然先显示成默认的 Claude 窗口里，报到后才跳成桌面上）
             self.info[new] = _info("", mode)
             if not self.api.hub_launch(new, mode, token):
-                self._end_add(new, token, "没能叫出新的一只", reserve=False)
+                self._end_add(new, token, i18n.t("hub.launchFailed"), reserve=False)
                 return None
             self.broadcast_roster()
 
             def timeout():   # 这一次等不到它报到：只去掉这一次（同一个编号后来又加了一次，那是另一次，不碰）
                 if not self.closed:
-                    self._end_add(new, token, "新的一只没能出来，名额腾出来了")
+                    self._end_add(new, token, i18n.t("hub.addTimeout"))
                 return False
 
             GLib.timeout_add(self.ADD_WAIT_MS, timeout)
             return None   # 等它报到再回话
         if op == "leave":   # 菜单里的「退出」：只走发请求的这一只
-            return reply(True) if self.leave([sender]) else reply(False, "没能记下名单，先没走")
+            return reply(True) if self.leave([sender]) else reply(False, i18n.t("hub.rosterSaveLeave"))
         if op == "quitAll":
             reply(True)
             return self.quit_all()
@@ -562,26 +562,26 @@ class HubServer:
             self.api.hub_check_update()
             return reply(True)
         if op != "pet" or action not in ACTIONS or pid not in ids:
-            return reply(False, "这一只已经不在了")
+            return reply(False, i18n.t("hub.petGone"))
         if pid in self.adds:   # 还在出来的路上
             if action != "dismiss":
-                return reply(False, "那一只还没出来，等一下再试")
-            self._end_add(pid, self.adds.token(pid), "这次添加取消了")
+                return reply(False, i18n.t("hub.petNotReady"))
+            self._end_add(pid, self.adds.token(pid), i18n.t("hub.addCancelled"))
             return reply(True)
         if action == "dismiss":
-            return reply(True) if self.leave([pid]) else reply(False, "没能记下名单，先没送走")
+            return reply(True) if self.leave([pid]) else reply(False, i18n.t("hub.rosterSaveDismiss"))
         if pid == self.self_id:
             self.api.hub_apply(action, value)
             return reply(True)
         link = self.clients.get(pid)
         if not link:
-            return reply(False, "那一只还没出来，等一下再试")
+            return reply(False, i18n.t("hub.petNotReady"))
         rid = next(self.rids)
 
         def timeout():
             p = self.pending.pop(rid, None)
             if p:
-                p[0](False, "那一只没有回应")
+                p[0](False, i18n.t("hub.petNoReply"))
             return False
 
         self.pending[rid] = (lambda ok, error="": reply(ok, error), GLib.timeout_add(5000, timeout))
@@ -605,7 +605,7 @@ class HubServer:
         if not self.save_roster([i for i in self.pets if i != pid] + [pid]):
             link.send({"type": "cmd", "rid": 0, "action": "dismiss", "value": ""})
             self.info.pop(pid, None)
-            reply(False, "没能记下名单，新的一只先走了")
+            reply(False, i18n.t("hub.rosterSaveAdd"))
             self.broadcast_roster()
             return False
         reply(True)
@@ -729,7 +729,7 @@ class HubClient:
             return
         self.link = None
         for done in self.waiting.values():
-            done(False, "和负责人断开了")
+            done(False, i18n.t("hub.leaderLost"))
         self.waiting.clear()
         self._search()
 
@@ -777,7 +777,7 @@ class HubClient:
     def request(self, op, pid=None, action=None, value=None, reply=None):
         reply = reply or (lambda ok, error="": self.api.hub_notice(error) if not ok and error else None)
         if not self.link:
-            return reply(False, "正在换负责人，等一下再试")
+            return reply(False, i18n.t("hub.leaderChanging"))
         rid = next(self.rids)
         self.waiting[rid] = reply
         self.link.send({"type": "req", "rid": rid, "op": op, "id": pid, "action": action,

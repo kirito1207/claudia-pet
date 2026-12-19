@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linux"))
 from gi.repository import GLib  # noqa: E402
 
-from claudia import pethub, store  # noqa: E402
+from claudia import i18n, pethub, store  # noqa: E402
 
 
 class Family:
@@ -310,7 +310,7 @@ class HubTests(unittest.TestCase):
         store.save_roster(["main", "2", "3", "4", "5"])
         self.leader().hub.load_roster()   # the leader goes by its own copy; the file is only for next time
         self.leader().hub.request("add", value="claude")
-        self.assertTrue(self.pets["main"].notices and "住不下" in self.pets["main"].notices[-1])
+        self.assertEqual(self.pets["main"].notices[-1:], [i18n.t("hub.full", count=store.MAX_PETS)])
 
     def test_check_update_now_goes_to_the_leader(self):
         replies = []
@@ -375,7 +375,7 @@ class HubTests(unittest.TestCase):
         self.pets["2"].hub.request("add", value="claude", reply=lambda ok, error="": replies.append((ok, error)))
         self.assertTrue(pump(lambda: replies))
         self.assertFalse(replies[0][0])
-        self.assertIn("等它走了再试", replies[0][1])
+        self.assertEqual(replies[0][1], i18n.t("hub.slotBusy"))
         self.assertEqual(self.pets["main"].launched, [])
 
     def test_shared_setting_that_cannot_be_saved_is_not_applied(self):

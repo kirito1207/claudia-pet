@@ -36,12 +36,12 @@ namespace Claudia
                             ["protocolVersion"] = p != null && p.TryGetValue("protocolVersion", out var ver) && ver is string v ? v : "2024-11-05",
                             ["capabilities"] = new Dictionary<string, object> { ["tools"] = new Dictionary<string, object>() },
                             ["serverInfo"] = new Dictionary<string, object> { ["name"] = Store.AppName, ["version"] = Store.Version },
-                            ["instructions"] = Store.AppName + " 是 Claude 娘桌宠，只借这个连接跟着 Claude 打开和关闭，不提供工具。",
+                            ["instructions"] = Loc.T("cli.mcp.instructions", ("app", Store.AppName)),
                         };
                         break;
                     case "ping": result = new Dictionary<string, object>(); break;
                     case "tools/list": result = new Dictionary<string, object> { ["tools"] = new object[0] }; break;
-                    default: error = new Dictionary<string, object> { ["code"] = -32601, ["message"] = Store.AppName + " 不提供这个功能：" + method }; break;
+                    default: error = new Dictionary<string, object> { ["code"] = -32601, ["message"] = Loc.T("cli.mcp.unsupported", ("app", Store.AppName), ("method", method)) }; break;
                 }
                 var reply = new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["id"] = id };
                 if (error != null) reply["error"] = error; else reply["result"] = result;
