@@ -1337,7 +1337,7 @@ function multiPose() {
 // 卡片跟真的多会话一样亮（忙碌按动画里她看的方向，忙不过来按左右哪张图），换别的姿态就收起（2026-11-24 用户反馈）
 let demo = null
 function demoCards() {
-  const want = !multi && (pose === 'busy' || pose === 'swamped' || pose === 'swamped_left' || pose === 'swamped_right')
+  const want = !multi && !focusView.on && (pose === 'busy' || pose === 'swamped' || pose === 'swamped_left' || pose === 'swamped_right')
   // 忙碌两张、忙不过来四张（和真的多会话一样：两个对话 / 三个以上），摆法同 refreshMulti
   const kind = pose === 'busy' ? 'busy' : 'swamped'
   if (!want || (demo && demo.kind !== kind)) {

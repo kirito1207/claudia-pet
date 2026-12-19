@@ -394,6 +394,31 @@ function manifest() {
       assert.deepEqual(fs.readdirSync(dir).filter(f => /^delegating[-.]/.test(f)), [], 'no static delegating sprite: the action menu lists poses from sprite file names too')
     }
 
+    // ---- 8b. 焦点模式把主角压成 busy 时不摆示意卡片（#cards 里的 demoCards），只有真的其他会话才在 #cardrow 出小卡片 ----
+    {
+      const demoCount = page => page.evaluate(() => document.querySelectorAll('#cards > .scard').length)
+      const withSubs = await boot()
+      await feed(withSubs, [sess('A', 'delegating', 'focused', { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }] })])
+      await waitPose(withSubs, 'busy')
+      await withSubs.waitForFunction(() => Minis.state().length === 2)
+      await sleep(500)
+      assert.equal(await demoCount(withSubs), 0, 'one delegating session with 2 subagents: no demo cards')
+      assert.equal(await withSubs.evaluate(() => Minis.state().length), 2, 'one delegating session with 2 subagents: 2 minis')
+      await withSubs.close()
+      const noSubs = await boot()
+      await feed(noSubs, [sess('A', 'delegating', 'focused')])
+      await waitPose(noSubs, 'busy')
+      await sleep(500)
+      assert.equal(await demoCount(noSubs), 0, 'one delegating session without subagents: no demo cards')
+      await noSubs.close()
+      const twoSess = await boot()
+      await feed(twoSess, [sess('A', 'delegating', 'focused', { subs: [{ id: 'a1', pose: 'reading' }] }), sess('B', 'reading', 'blurred')])
+      await twoSess.waitForFunction(() => document.querySelectorAll('#cardrow .scard').length === 1, null, { timeout: 5000 })
+      assert.deepEqual(await twoSess.evaluate(() => [...document.querySelectorAll('#cardrow .scard')].map(el => el.dataset.sid)), ['B'], 'a second busy session still shows its card')
+      assert.equal(await demoCount(twoSess), 0, 'two sessions: no demo cards')
+      await twoSess.close()
+    }
+
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare-2.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
