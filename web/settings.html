@@ -120,13 +120,15 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 </div>
 
 <div class="card" data-tab="look">
-  <h2>颜色与透明度</h2>
+  <h2>气泡与文字</h2>
   <div class="item"><div class="label">气泡背景<small>桌宠头顶对话气泡的底色和透明度；外框颜色跟着角色主题色</small></div>
     <div class="ctl color-ctl" data-color="bubbleBg" data-opacity="bubbleBgOpacity" data-label="气泡背景"></div></div>
   <div class="item"><div class="label">气泡文字<small>气泡里的字；颜色要和气泡背景分得开</small></div>
     <div class="ctl color-ctl" data-color="bubbleText" data-opacity="bubbleTextOpacity" data-label="气泡文字"></div></div>
   <div class="item"><div class="label">名字和额度文字<small>名牌和额度共用；额度里快用完的红字、灰色小字和额度条保持原色，透明度整块一起变</small></div>
     <div class="ctl color-ctl" data-color="nameText" data-opacity="nameTextOpacity" data-label="名字和额度文字"></div></div>
+  <div class="item"><div class="label">文字白边<small>名字和额度的字周围的一圈白边，让它们在深色窗口上也看得清；和「背景光晕」（人物身后的光）是两回事</small></div>
+    <div class="ctl"><label class="switch"><input type="checkbox" data-appearance="textHalo" aria-label="文字白边"><span></span></label></div></div>
 </div>
 
 <div class="card" data-tab="physics">
@@ -269,6 +271,7 @@ function setState(s) {
   showLink(linked)
   for (const el of document.querySelectorAll('input[data-key]')) el.checked = !!s[el.dataset.key]
   for (const show of colorControls) show()
+  for (const el of document.querySelectorAll('input[data-appearance]')) el.checked = Appearance.resolve(s.appearance)[el.dataset.appearance]
   showUpdate(s)
   for (const el of document.querySelectorAll('[data-only]')) el.classList.toggle('hidden', s[el.dataset.only] === undefined || s[el.dataset.only] === null)
   for (const b of $('aura').children) b.classList.toggle('on', b.dataset.v === s.aura)
@@ -385,6 +388,11 @@ const colorControls = [...document.querySelectorAll('.color-ctl')].map(el => {
   reset.onclick = () => { change(colorKey, Appearance.DEFAULTS[colorKey]); change(opacityKey, Appearance.DEFAULTS[opacityKey]) }
   return show
 })
+// 外观开关（和 data-key 的开关一样，只是值放在 appearance 里；缺项是默认）
+for (const el of document.querySelectorAll('input[data-appearance]')) el.onchange = () => {
+  if (state) state.appearance = { ...state.appearance, [el.dataset.appearance]: el.checked }
+  post({ cmd: 'set', key: el.dataset.appearance, value: el.checked })
+}
 for (const el of document.querySelectorAll('input[data-key]')) el.onchange = () => post({ cmd: 'set', key: el.dataset.key, value: el.checked })
 for (const b of $('aura').children) b.onclick = () => post({ cmd: 'set', key: 'aura', value: b.dataset.v })
 for (const b of $('quotaStyle').children) b.onclick = () => post({ cmd: 'set', key: 'quotaStyle', value: b.dataset.v })

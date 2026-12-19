@@ -10,7 +10,9 @@ const Appearance = require('../web/appearance.js');
 assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
 assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
 assert.deepEqual(Appearance.resolve({ bubbleBg: 'red', bubbleBgOpacity: 1.01, nameText: '#12345', nameTextOpacity: -0.1 }), Appearance.DEFAULTS);
-assert.deepEqual(Appearance.resolve({ bubbleBg: 7, bubbleBgOpacity: '.5', bubbleText: null, bubbleTextOpacity: NaN }), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: 7, bubbleBgOpacity: '.5', bubbleText: null, bubbleTextOpacity: NaN, textHalo: 'no' }), Appearance.DEFAULTS);
+assert.equal(Appearance.DEFAULTS.textHalo, true);
+assert.equal(Appearance.resolve({ textHalo: false }).textHalo, false);
 assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -110,6 +112,16 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     await colorRow('bubbleText').locator('input[type=range]').fill('60');
     assert.deepEqual(await sent(), [{ cmd: 'set', key: 'nameText', value: '#204060' }, { cmd: 'set', key: 'bubbleTextOpacity', value: .6 }]);
     assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'one group does not move another');
+    // 文字白边开关：缺项 = 开；关掉交给外壳；状态里是关就显示关
+    const haloSwitch = page.locator('input[data-appearance="textHalo"]');
+    assert.equal(await haloSwitch.isChecked(), true);
+    await sent();
+    await haloSwitch.evaluate(el => el.click());
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textHalo', value: false }]);
+    await page.evaluate(s => setState({ ...s, appearance: { textHalo: false } }), state);
+    assert.equal(await haloSwitch.isChecked(), false);
+    await page.evaluate(s => setState({ ...s }), state);
+    assert.equal(await haloSwitch.isChecked(), true);
     await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
     assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
     await page.evaluate(() => showTab('physics'));

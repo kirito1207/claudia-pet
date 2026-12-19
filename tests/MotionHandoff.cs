@@ -102,12 +102,13 @@ namespace Claudia
             Store.Settings = new Dictionary<string, object>();   // Test process only (CLAUDIA_DATA_DIR is a temp folder).
             var pet = new Pet(null);
             Action<string, object> set = (key, value) => pet.HandleSettings(new Dictionary<string, object> { ["cmd"] = "set", ["key"] = key, ["value"] = value });
-            set("bubbleBg", "#102030"); set("bubbleBgOpacity", 0.5); set("nameText", "#204060"); set("nameTextOpacity", 1);
-            set("bubbleBg", 5); set("bubbleBgOpacity", "half"); set("bubbleBgOpacity", true); set("notAnAppearanceKey", "x");   // wrong type or unknown key: ignored
-            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == "{\"bubbleBg\":\"#102030\",\"bubbleBgOpacity\":0.5,\"nameText\":\"#204060\",\"nameTextOpacity\":1}", "Appearance values were not kept as sent: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
+            set("bubbleBg", "#102030"); set("bubbleBgOpacity", 0.5); set("nameText", "#204060"); set("nameTextOpacity", 1); set("textHalo", false);
+            set("bubbleBg", 5); set("bubbleBgOpacity", "half"); set("bubbleBgOpacity", true); set("textHalo", "off"); set("notAnAppearanceKey", "x");   // wrong type or unknown key: ignored
+            var expected = "{\"bubbleBg\":\"#102030\",\"bubbleBgOpacity\":0.5,\"nameText\":\"#204060\",\"nameTextOpacity\":1,\"textHalo\":false}";
+            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == expected, "Appearance values were not kept as sent: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
             Check(!Store.Settings.ContainsKey("notAnAppearanceKey"), "An unknown key was stored");
             Store.SaveSettings(); Store.Settings = new Dictionary<string, object>(); Store.LoadSettings();   // through the file
-            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == "{\"bubbleBg\":\"#102030\",\"bubbleBgOpacity\":0.5,\"nameText\":\"#204060\",\"nameTextOpacity\":1}", "Appearance values did not survive a save and load: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
+            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == expected, "Appearance values did not survive a save and load: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
             var shown = pet.SettingsState()["appearance"] as Dictionary<string, object>;
             Check(shown != null && (string)shown["bubbleBg"] == "#102030" && Convert.ToDouble(shown["bubbleBgOpacity"]) == 0.5, "The settings page state lost the appearance values");
             Store.Settings = new Dictionary<string, object>();

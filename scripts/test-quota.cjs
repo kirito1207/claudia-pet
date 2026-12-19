@@ -187,6 +187,28 @@ console.log('PASS: quota fresh (reset passed, low recompute, stale note, used-pe
     }
     const barParts = await quotaParts();   // 还在额度条样式
     assert.deepEqual([barParts.percentLow[0], barParts.fill[0], barParts.time[0]], ['rgb(192, 57, 43)', 'rgb(217, 119, 87)', 'rgb(168, 149, 138)'], 'red warning, orange bar and grey small text keep today\'s colours');
+    // 文字白边：名牌和额度的字一起开关；关掉后 text-shadow 为 none，峰谷条上「现在」竖线的白框也去掉；开着时和以前一样
+    const halo = () => page.evaluate(() => {
+      const q = $('quota');
+      q.insertAdjacentHTML('beforeend', '<div class="peakwrap"><div class="peaknow"><b></b></div></div>');   // 页面里没有哪段代码生成它，这里放一个来量样式
+      const out = { caption: getComputedStyle($('caption')).textShadow, quota: getComputedStyle(q).textShadow, ring: getComputedStyle(q.querySelector('.peaknow b')).boxShadow };
+      q.lastElementChild.remove();
+      return out;
+    });
+    for (const [style, tight] of [['text', false], ['text', true], ['bars', true]]) {
+      await setQuotaData(style, tight);
+      const what = `${style}${tight ? ' tight' : ''}`;
+      const on = await halo();
+      for (const [part, value] of Object.entries(on)) assert.match(value, /rgb\(255, 255, 255\)/, `${what}: ${part} has the white halo by default`);
+      assert.notEqual(on.caption, 'none');
+      await page.evaluate(() => setAppearance({ textHalo: false }));
+      assert.deepEqual(await halo(), { caption: 'none', quota: 'none', ring: 'none' }, `${what}: halo off removes the text halo and the white ring`);
+      await page.evaluate(() => setAppearance({}));
+      assert.deepEqual(await halo(), on, `${what}: missing key means halo on, as before`);
+      await page.evaluate(() => setAppearance({ textHalo: 'no' }));
+      assert.deepEqual(await halo(), on, `${what}: a non-boolean value is the default`);
+      await page.evaluate(() => setAppearance({}));
+    }
     await page.evaluate(() => setQuotaStyle('nonsense'));
     assert.equal((await layout()).noQuotaClass, false, 'an unknown style is text, not off');
     assert.deepEqual(errors, []);

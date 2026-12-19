@@ -30,9 +30,9 @@ DEFAULT_OFF_BOTTOM = 100   # 待在 Claude 窗口里：默认离 Claude 窗口�
 WALK_MIN_ROOM = 24
 
 PHYSICS_RANGES = store.physics_ranges()   # 编号 → {min, max, default, step}，三端共用 web/physics.json
-# 外观设置（同 app/src/Appearance.cs）：键 → 值的类型（string / number）。外壳只认键和类型，颜色格式、透明度范围和默认值都在 web/appearance.js
+# 外观设置（同 app/src/Appearance.cs）：键 → 值的类型（string / number / bool）。外壳只认键和类型，颜色格式、透明度范围和默认值都在 web/appearance.js
 APPEARANCE_KEYS = {"bubbleBg": "string", "bubbleBgOpacity": "number", "bubbleText": "string", "bubbleTextOpacity": "number",
-                   "nameText": "string", "nameTextOpacity": "number"}
+                   "nameText": "string", "nameTextOpacity": "number", "textHalo": "bool"}
 
 
 def num(v):
@@ -43,6 +43,8 @@ def _appearance_accepts(key, value):
     kind = APPEARANCE_KEYS[key]
     if kind == "string":
         return isinstance(value, str)
+    if kind == "bool":
+        return isinstance(value, bool)
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 

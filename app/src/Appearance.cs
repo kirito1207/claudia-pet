@@ -7,10 +7,11 @@ namespace Claudia
     /// 外壳只认键和值的类型；颜色格式、透明度范围和默认值都在 web/appearance.js（resolve），缺项、不合法的项在那边补成默认</summary>
     static class Appearance
     {
-        static readonly Dictionary<string, string> Keys = new Dictionary<string, string>   // 键 → 值的类型：string / number
+        static readonly Dictionary<string, string> Keys = new Dictionary<string, string>   // 键 → 值的类型：string / number / bool
         {
             ["bubbleBg"] = "string", ["bubbleBgOpacity"] = "number",
             ["bubbleText"] = "string", ["bubbleTextOpacity"] = "number", ["nameText"] = "string", ["nameTextOpacity"] = "number",
+            ["textHalo"] = "bool",
         };
 
         public static bool IsKey(string key) => Keys.ContainsKey(key);
@@ -18,7 +19,7 @@ namespace Claudia
         public static bool Accepts(string key, object value)
         {
             if (!Keys.TryGetValue(key, out var type)) return false;
-            return type == "string" ? value is string : value is int || value is double || value is decimal;
+            return type == "string" ? value is string : type == "bool" ? value is bool : value is int || value is double || value is decimal;
         }
 
         /// <summary>settings.json 里存着的外观项（只留键对、类型对的）</summary>
