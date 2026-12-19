@@ -16,7 +16,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-
 #foot { min-height: calc(62px * max(1, var(--k))); flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
 #bubble { position: relative; z-index: 3; margin-bottom: calc(-10px * var(--k)); max-width: calc(228px * var(--k)); min-height: calc(18px * var(--k));
   margin-top: calc(4px * var(--k)); padding: calc(5px * var(--k)) calc(11px * var(--k)); border-radius: calc(12px * var(--k));
-  background: rgba(255,255,255,.95); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: #4a2418;
+  background: var(--bubble-bg, rgba(255,255,255,.95)); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: #4a2418;
   font-size: calc(13px * var(--k)); line-height: 1.35; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.12);
   transition: opacity .3s, transform .3s; }
 #bubble.hide { opacity: 0; transform: translateY(4px); }
@@ -240,6 +240,7 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 </script>
 <script src="effects.js"></script>
 <script src="text-size.js"></script>
+<script src="appearance.js"></script>
 <script src="quota-bars.js"></script>
 <script src="dsh-physics.js"></script>
 <script src="pet-motion.js"></script>
@@ -256,6 +257,7 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 //   setCharacter(id)        设定角色（Claudia 只有 Claude 娘）
 //   applyCharState(id, s)   Claude 的工作状态（插件写的 claude-state.json）
 //   setQuota(id, q, at)     Claude 的额度（插件写的 claude-quota.json；at 是它的修改时间，秒）
+//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, … }，只含用户改过的项，缺项用 appearance.js 的默认值（= 以前的样子）
 //   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示
 //   handleClick(kind)       单击 = pat（摸摸头），右键菜单「戳一下」= poke
 
@@ -571,6 +573,11 @@ function quotaTier(q) {
   return left >= .8 ? 'quota_full' : left >= .5 ? 'quota_jingle' : left >= .25 ? 'quota_count' : left >= .1 ? 'quota_empty' : 'quota_broke'
 }
 
+// 外观（设置里的颜色、透明度）：只含用户改过的项，缺项用默认值；每项变成根元素上的一个 CSS 变量，样式里写的值就是默认值
+function setAppearance(raw) {
+  const a = Appearance.resolve(raw), root = document.documentElement.style
+  root.setProperty('--bubble-bg', Appearance.rgba(a.bubbleBg, a.bubbleBgOpacity))   // 气泡的底色带透明度；整个气泡的 opacity 是显示 / 隐藏用的，不能拿来调
+}
 // 名牌上的名字：设置里可以关掉（额度照常显示）
 function setShowName(on) { document.documentElement.classList.toggle('no-name', !on) }
 // 文字大小（设置里和人物大小分开调）：外壳交来人物大小、文字大小、锁没锁；这里定好文字区域放大多少（--k），

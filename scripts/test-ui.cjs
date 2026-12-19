@@ -5,6 +5,13 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
+const Appearance = require('../web/appearance.js');
+// 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
+assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
+assert.deepEqual(Appearance.resolve({ bubbleBg: 'red', bubbleBgOpacity: 1.01 }), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: 7, bubbleBgOpacity: '.5' }), Appearance.DEFAULTS);
+assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
@@ -78,6 +85,25 @@ const root = path.resolve(__dirname, '..');
     assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'quotaStyle', value: 'off' }]);
     await page.evaluate(s => setState({ ...s, quotaStyle: 'off' }), state);
     assert.deepEqual(await quotaOn(), ['off']);
+    // 颜色与透明度：没存过 = 以前的样子；改颜色、拖滑块、还原都交给外壳
+    await page.evaluate(() => showTab('look'));
+    const colorRow = key => page.locator(`.color-ctl[data-color="${key}"]`);
+    const colorRead = async key => ({ color: await colorRow(key).locator('input[type=color]').inputValue(), opacity: await colorRow(key).locator('input[type=range]').inputValue(),
+      label: await colorRow(key).locator('output').textContent(), canReset: await colorRow(key).locator('button').isEnabled() });
+    const sent = () => page.evaluate(() => messages.splice(0));
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: '#336699', bubbleBgOpacity: .4 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#336699', opacity: '40', label: '40%', canReset: true });
+    await sent();
+    await colorRow('bubbleBg').locator('input[type=color]').fill('#ff0000');
+    await colorRow('bubbleBg').locator('input[type=range]').fill('30');
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ff0000' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .3 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ff0000', opacity: '30', label: '30%', canReset: true });
+    await colorRow('bubbleBg').locator('button').click();
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ffffff' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .95 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.key === 'idleFrequency' && m.value === 'lively')));
@@ -232,6 +258,25 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await page.evaluate(()=>clickSequence.busy),true,'Q bounce must ignore the system reduced-motion flag (Linux desktops without animations report it)');
     await page.waitForFunction(()=>!clickSequence.busy);
     await page.waitForFunction(() => active.naturalWidth > 0);
+    // 外观设置：不设 = 以前的样子（下面几个数是改动前的页面量出来的）；设了就变；透明度走颜色的 alpha，不动显示 / 隐藏用的 opacity
+    await page.evaluate(() => { say('外观测试'); });
+    await page.waitForTimeout(350);
+    const bubbleLook = () => page.evaluate(() => { const cs = getComputedStyle($('bubble'));
+      return { bg: cs.backgroundColor, border: cs.borderTopColor, opacity: cs.opacity, inline: $('bubble').style.opacity }; });
+    const bubbleToday = { bg: 'rgba(255, 255, 255, 0.95)', border: await page.evaluate(() => getComputedStyle($('bubble')).borderTopColor), opacity: '1', inline: '' };
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'bubble before any setAppearance');
+    await page.evaluate(() => setAppearance({}));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'setAppearance({}) is the default');
+    await page.evaluate(() => setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }));
+    assert.deepEqual(await bubbleLook(), { ...bubbleToday, bg: 'rgba(16, 32, 48, 0.5)' }, 'bubble colour and opacity; border stays the accent colour');
+    await page.evaluate(() => setAppearance({ bubbleBgOpacity: 0 }));
+    assert.equal((await bubbleLook()).bg, 'rgba(255, 255, 255, 0)');
+    await page.evaluate(() => setAppearance({ bubbleBg: 'red', bubbleBgOpacity: 2 }));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'invalid values fall back to the default');
+    await page.evaluate(() => { setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }); say(''); });
+    await page.waitForTimeout(350);
+    assert.equal((await bubbleLook()).opacity, '0', 'hiding the bubble still works with a custom background');
+    await page.evaluate(() => { setAppearance({}); say('外观测试'); });
     assert.equal(await page.evaluate(() => typeof setTucked), 'undefined');
     assert.deepEqual(errors, []);
     console.log('PASS: settings layout, quota isolation, motion clarity and real browser rAF horizontal fling');

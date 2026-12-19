@@ -36,6 +36,9 @@ button:disabled { opacity: .5; cursor: default; }
 input[type=text], select { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
 input[type=text] { width: 150px; }
 input[type=range] { width: 150px; accent-color: var(--accent); }
+/* 颜色选择器（.color-ctl）：取色框 + 透明度滑块 + 百分比 + 还原 */
+input[type=color] { width: 34px; height: 26px; padding: 1px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); cursor: pointer; }
+.color-ctl input[type=range] { width: 110px; }
 .val { width: 40px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* 文字大小旁边的锁：像 PS 改图像大小的锁链。锁着 = 文字跟着人物 */
 .link { padding: 2px 6px; line-height: 0; color: var(--muted); }
@@ -116,6 +119,12 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
     <div class="ctl"><div class="seg" id="aura"><button data-v="auto">自动</button><button data-v="on">始终显示</button><button data-v="off">关闭</button></div></div></div>
 </div>
 
+<div class="card" data-tab="look">
+  <h2>颜色与透明度</h2>
+  <div class="item"><div class="label">气泡背景<small>桌宠头顶对话气泡的底色和透明度；外框颜色跟着角色主题色</small></div>
+    <div class="ctl color-ctl" data-color="bubbleBg" data-opacity="bubbleBgOpacity" data-label="气泡背景"></div></div>
+</div>
+
 <div class="card" data-tab="physics">
   <h2>Q 弹</h2>
   <div class="item"><div class="label">Q 弹<small>点她、落地时贴着地面往下压扁再弹回来，只上下压；落得越快压得越深</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="clickBounce" aria-label="Q 弹"><span></span></label></div></div>
@@ -194,6 +203,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 <div id="toast"></div>
 
 <script src="text-size.js"></script>
+<script src="appearance.js"></script>
 <script>
 // 和外壳（Windows 的 WebView2 / Linux 的 WebKitGTK）通信：页面发 {cmd, ...}，外壳改完设置后调 setState(state) 把最新状态推回来
 const post = msg => window.chrome?.webview?.postMessage(msg)
@@ -254,6 +264,7 @@ function setState(s) {
   $('textSizeVal').textContent = Math.round(text * 100) + '%'
   showLink(linked)
   for (const el of document.querySelectorAll('input[data-key]')) el.checked = !!s[el.dataset.key]
+  for (const show of colorControls) show()
   showUpdate(s)
   for (const el of document.querySelectorAll('[data-only]')) el.classList.toggle('hidden', s[el.dataset.only] === undefined || s[el.dataset.only] === null)
   for (const b of $('aura').children) b.classList.toggle('on', b.dataset.v === s.aura)
@@ -352,6 +363,24 @@ function renderIntegrations(list) {
 // 外壳做完一件事后的提示（接入结果等）
 function notice(text) { toast(text) }
 
+// 颜色选择器：每个 .color-ctl 管一个颜色项和一个透明度项（data-color、data-opacity 是设置的键）。拖动时外壳只改内存、不整页重推，所以这里自己更新显示
+const colorControls = [...document.querySelectorAll('.color-ctl')].map(el => {
+  el.innerHTML = '<input type="color"><input type="range" min="0" max="100" step="1"><output class="val"></output><button>还原</button>'
+  const [color, range, val, reset] = el.children, { color: colorKey, opacity: opacityKey, label } = el.dataset
+  color.setAttribute('aria-label', label + '颜色'); range.setAttribute('aria-label', label + '透明度')
+  const show = () => {
+    const a = Appearance.resolve(state?.appearance)
+    if (document.activeElement !== color) color.value = a[colorKey]
+    if (document.activeElement !== range) range.value = Math.round(a[opacityKey] * 100)
+    val.textContent = Math.round(a[opacityKey] * 100) + '%'
+    reset.disabled = a[colorKey] === Appearance.DEFAULTS[colorKey] && a[opacityKey] === Appearance.DEFAULTS[opacityKey]
+  }
+  const change = (key, value) => { if (state) state.appearance = { ...state.appearance, [key]: value }; show(); post({ cmd: 'set', key, value }) }
+  color.oninput = () => change(colorKey, color.value)
+  range.oninput = () => change(opacityKey, +range.value / 100)
+  reset.onclick = () => { change(colorKey, Appearance.DEFAULTS[colorKey]); change(opacityKey, Appearance.DEFAULTS[opacityKey]) }
+  return show
+})
 for (const el of document.querySelectorAll('input[data-key]')) el.onchange = () => post({ cmd: 'set', key: el.dataset.key, value: el.checked })
 for (const b of $('aura').children) b.onclick = () => post({ cmd: 'set', key: 'aura', value: b.dataset.v })
 for (const b of $('quotaStyle').children) b.onclick = () => post({ cmd: 'set', key: 'quotaStyle', value: b.dataset.v })

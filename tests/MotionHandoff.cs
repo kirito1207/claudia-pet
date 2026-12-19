@@ -96,6 +96,25 @@ namespace Claudia
             Directory.Delete(dir, true);
             Console.WriteLine("PASS: an animation marked hidden is left out of the right-click action menu, the same entry without it is listed");
         }
+        /// <summary>外观设置从设置页发来到存进 settings.json、再回到设置页和桌宠网页的整条路（不开界面）</summary>
+        public static void TestAppearance()
+        {
+            Store.Settings = new Dictionary<string, object>();   // Test process only (CLAUDIA_DATA_DIR is a temp folder).
+            var pet = new Pet(null);
+            Action<string, object> set = (key, value) => pet.HandleSettings(new Dictionary<string, object> { ["cmd"] = "set", ["key"] = key, ["value"] = value });
+            set("bubbleBg", "#102030"); set("bubbleBgOpacity", 0.5);
+            set("bubbleBg", 5); set("bubbleBgOpacity", "half"); set("bubbleBgOpacity", true); set("notAnAppearanceKey", "x");   // wrong type or unknown key: ignored
+            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == "{\"bubbleBg\":\"#102030\",\"bubbleBgOpacity\":0.5}", "Appearance values were not kept as sent: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
+            Check(!Store.Settings.ContainsKey("notAnAppearanceKey"), "An unknown key was stored");
+            Store.SaveSettings(); Store.Settings = new Dictionary<string, object>(); Store.LoadSettings();   // through the file
+            Check(Store.Json.Serialize(Appearance.Stored(Store.Settings)) == "{\"bubbleBg\":\"#102030\",\"bubbleBgOpacity\":0.5}", "Appearance values did not survive a save and load: " + Store.Json.Serialize(Appearance.Stored(Store.Settings)));
+            var shown = pet.SettingsState()["appearance"] as Dictionary<string, object>;
+            Check(shown != null && (string)shown["bubbleBg"] == "#102030" && Convert.ToDouble(shown["bubbleBgOpacity"]) == 0.5, "The settings page state lost the appearance values");
+            Store.Settings = new Dictionary<string, object>();
+            Check(Appearance.Stored(Store.Settings).Count == 0, "Missing appearance settings were not left to the page defaults");
+            Console.WriteLine("PASS: appearance settings are accepted by key and type, saved, reloaded and handed to the settings page");
+        }
+
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
     static class MotionHandoffRunner
@@ -538,7 +557,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

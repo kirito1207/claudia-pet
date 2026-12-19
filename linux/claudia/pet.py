@@ -30,10 +30,19 @@ DEFAULT_OFF_BOTTOM = 100   # 待在 Claude 窗口里：默认离 Claude 窗口�
 WALK_MIN_ROOM = 24
 
 PHYSICS_RANGES = store.physics_ranges()   # 编号 → {min, max, default, step}，三端共用 web/physics.json
+# 外观设置（同 app/src/Appearance.cs）：键 → 值的类型（string / number）。外壳只认键和类型，颜色格式、透明度范围和默认值都在 web/appearance.js
+APPEARANCE_KEYS = {"bubbleBg": "string", "bubbleBgOpacity": "number"}
 
 
 def num(v):
     return repr(float(v)) if isinstance(v, float) else str(v)
+
+
+def _appearance_accepts(key, value):
+    kind = APPEARANCE_KEYS[key]
+    if kind == "string":
+        return isinstance(value, str)
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _clamp(v, lo, hi):
@@ -239,7 +248,7 @@ class Pet:
         self.load_characters()
         self.js(f"init({self.manifest_json}); setCharacter({store.dumps(self.current)}, true); "
                 f"setAuraMode({store.dumps(self.aura_mode())}); setShowName({'true' if self.show_name() else 'false'}); "
-                f"setQuotaStyle({store.dumps(self.quota_style())}); "
+                f"setQuotaStyle({store.dumps(self.quota_style())}); setAppearance({store.dumps(self.appearance_values())}); "
                 f"setBehavior({store.dumps(self.behavior_state())})")
         last = store.settings.get("lastVersion")
         if not isinstance(store.settings.get("whatsNewSeen"), str):
@@ -1540,6 +1549,10 @@ class Pet:
         v = store.settings.get("quotaStyle")
         return v if v in ("bars", "off") else "text"
 
+    def appearance_values(self):
+        """settings.json 里存着的外观项（只留键对、类型对的）"""
+        return {k: store.settings[k] for k in APPEARANCE_KEYS if _appearance_accepts(k, store.settings.get(k))}
+
     def idle_frequency(self):
         v = store.settings.get("idleFrequency")
         return v if v in ("quiet", "normal", "lively") else "normal"
@@ -1578,7 +1591,7 @@ class Pet:
             "version": store.version() + " Linux", "platform": "linux", "appVersion": store.version(),
             "claudeWindow": bool(self.claude_watch and self.claude_watch.available),
             "size": self.scale(), "textSize": self.text_scale(), "textLinked": self.text_linked(), "showName": self.show_name(),
-            "aura": self.aura_mode(), "quotaStyle": self.quota_style(),
+            "aura": self.aura_mode(), "quotaStyle": self.quota_style(), "appearance": self.appearance_values(),
             "clickBounce": store.setting_on("clickBounce"), "tumbleActions": store.setting_on("tumbleActions"),
             "idleEnabled": store.setting_on("idleEnabled"), "idleFrequency": self.idle_frequency(),
             "notifyResults": store.app_on("notifyResults"), "notifyWaiting": store.app_on("notifyWaiting"),
@@ -1652,6 +1665,12 @@ class Pet:
                     store.settings["auraMode"] = value
                     store.save_settings()
                     self.js(f"setAuraMode({store.dumps(value)})")
+            elif key in APPEARANCE_KEYS:   # 外观：颜色、透明度、白边。同滑块：只改内存、文件停下再写，这一页自己已经显示了新值
+                if _appearance_accepts(key, value):
+                    store.settings[key] = value
+                    store.save_settings_soon()
+                    self.js(f"setAppearance({store.dumps(self.appearance_values())})")
+                return
         elif cmd == "resetPhysics":
             self.stop_motion()
             # Q 弹幅度（elasticity）2026-11-27 挪到「Q 弹」那组，不归「恢复默认手感」管
