@@ -766,9 +766,6 @@ function show(p, urgent) {
   if (farewellLine !== null) return   // 正在道别：Claude 的工作事件先不打断
   if (p === 'idle') p = restPose()   // Claude 发来「闲着」时也要看额度：快用完了就是累的样子
   p = focusMainPose(p)
-  if (!userShowing && p !== pose && pose === holdPose && Date.now() < holdUntil && !HOLD_BREAKERS.has(p)) {   // 派活的第一圈还没播完（holdFirstCycle）
-    clearTimeout(pending); pending = characterTimeout(() => show(p, true), holdUntil - Date.now()); return
-  }
   const wait = shownAt + DWELL - Date.now()
   clearTimeout(pending)
   if (!urgent && wait > 0) { pending = characterTimeout(() => show(p, true), wait); return }
@@ -779,7 +776,6 @@ function show(p, urgent) {
   clearTimeout(revertTimer)
   if (p !== pose) {
     setPose(p)
-    holdUntil = userShowing ? 0 : Date.now() + holdMs(p); holdPose = p
     const lines = clipLines() || linesOf(p)
     say(lines ? pick(lines) : '')
   }
@@ -805,7 +801,7 @@ function leaveVia(next, target = null, rate = 1) {
   const s = sheet, to = a.exit.to ?? (a.frames ?? SHEET.frames) - 1, p = pose
   let from = a.exit.continue && s?.img && s.url && a.urls.includes(s.url) && s.frame < a.exit.from ? s.frame : a.exit.from
   // exit.jump：循环段第 cycle[0] 帧起每一帧在循环末尾最像的那一帧（出片后逐帧比对算好）。停下时先跳过去，只跑完最后一小段再收尾，
-  // 不用把整圈跑完（2026-11-23 派活：循环 5.6 秒、两只布偶每圈都不一样，没法按固定圈长换算）
+  // 不用把整圈跑完（循环很长、每圈画面都不一样的动作，没法按固定圈长换算）
   if (a.exit.jump && a.cycle && from >= a.cycle[0] && from <= a.cycle[1]) from = a.exit.jump[from - a.cycle[0]] ?? from
   const fadeJump = !!(a.exit.jump && s?.img && from !== s.frame)   // 真的跳了：交叉淡入（sheet-player 的 playSheet）
   exiting = { pose: p, next }
@@ -822,21 +818,16 @@ function cancelExit() { if (!exiting) return; exiting = null; clearTimeout(exitT
 // 你点她、从右键菜单换动作：马上换，不等当前动作把收尾演完（2026-11-25 用户定：忙碌这种循环动作点了还在转圈，像没反应）。
 // Claude 那边的状态变化（干完活、转去思考……）照旧走 show，把收尾演完再换
 function showNow(p) {
-  cancelExit(); exitedFrom = pose; menuThrough = null; holdUntil = 0
-  userShowing = true
-  try { show(p, true) } finally { userShowing = false }
+  cancelExit(); exitedFrom = pose; menuThrough = null
+  show(p, true)
 }
-// ---- 派活这类动作的两条规矩（2026-11-26 用户定）----
-// holdFirstCycle：Claude 那边切到它以后，先完整播完一圈循环段（入场 + 一圈），这期间 Claude 的其他状态先等着、播完再换（换的时候照旧演收尾）；
-//   要你处理的（有事问你、哎呀）不等。你点她、右键菜单换动作也不等。
-// menu: 'full'：右键菜单点播时从头一直播到收尾结束再回待机（派活 10 秒），途中 Claude 来了新状态直接切走、不演收尾（leaveVia）
-let holdUntil = 0, holdPose = null, userShowing = false, menuThrough = null
-const HOLD_BREAKERS = new Set(['asking', 'oops'])
-function holdMs(p) { const a = anim(p); return a?.holdFirstCycle && a.cycle ? Math.round((a.cycle[1] + 1) / (a.fps || SHEET.fps) * 1000) + 300 : 0 }
+// ---- 菜单点播整段 ----
+// menu: 'full'：右键菜单点播时从头一直播到收尾结束再回待机，途中 Claude 来了新状态直接切走、不演收尾（leaveVia）。外壳的右键菜单会调 playThrough
+let menuThrough = null
 function playThrough(p) {
   const a = anim(p)
   if (a?.menu !== 'full' || pose !== p) return false
-  holdUntil = 0; menuThrough = p
+  menuThrough = p
   const to = (a.frames ?? SHEET.frames) - 1
   playSheet({ ...a, from: 0, to, cycle: null, loop: false, keepUrl: true }, framesFor(p)[0])
   clearTimeout(revertTimer)
@@ -1234,7 +1225,7 @@ function currentSessions() {
   return Object.fromEntries(out)
 }
 function refreshMulti() {
-  if (refreshFocus()) return   // 有焦点数据：按焦点会话演，不走下面的四角卡片
+  if (refreshFocus()) return   // 有会话：按当前会话演，不走下面的四角卡片
   const map = currentSessions(), now = Date.now() / 1000
   const live = Object.entries(map).map(([sid, e]) => [sid, e, sessionKind(e, now)]).filter(x => x[2])
   const busy = live.filter(x => x[2] === 'work' || x[2] === 'ask').length
@@ -1407,10 +1398,11 @@ function endMulti() {
 }
 
 // ---- 焦点会话（插件在会话状态里写 focus / subagents，见 session-focus.js、minis.js）----
-// 有任何一个会话带焦点数据时，不再按「两个以上在干活就手忙脚乱」演，改成：
-//   主角演「当前会话」（最近一次点到、停够 0.5 秒的那个）的状态；这个会话有子代理时换成「忙碌」动画（左右看），子代理各是一个小角色站在两侧；
-//   别的在干活 / 等回答的会话缩成小卡片，横排在她头顶上方（最多 4 张，多的「+N」）；切换焦点时三处一起换到新会话。
-// 没有任何会话带焦点数据（旧插件）时 focusView.on 一直是 false，全部走原来的多会话逻辑。
+// 只要有会话，就不再按「两个以上在干活就手忙脚乱」演，改成：
+//   主角演「当前会话」的状态：有会话报告过焦点时，是最近一次点到、停够 0.5 秒的那个；一个都没报告过（插件新开的会话 focus 是 unknown、旧插件没有 focus 字段）时，是最近有动静的那个（会话状态的 ts）；
+//   这个会话有子代理时换成「忙碌」动画（左右看），子代理各是一个小角色站在两侧；
+//   别的在干活 / 等回答的会话缩成小卡片，横排在她头顶上方（最多 4 张，多的「+N」）；换当前会话时三处一起换到新会话。
+// 没有任何会话时 focusView.on 是 false。
 const FOCUS_DEBOUNCE = 500
 const FOCUS_CARDS = 4
 const FOCUS_BUSY_FROM = new Set(['idle', 'listening', 'thinking', 'reading', 'writing', 'searching', 'running', 'delegating'])   // 有子代理在跑时主角改播「忙碌」的姿态
@@ -1481,6 +1473,7 @@ function focusDrive(sid, e, kind, switched, nowS) {
     watchStuck()
     exitedFrom = pose   // 换会话不等她把上一个动画的收尾演完
     show(s.pose, true)
+    motionMood.attempt()   // 换到闲着的会话：晃出来还没发作的火气这时可以发作
   } else {
     focusView.feeding = true
     try { applyCharState(charId, s) } finally { focusView.feeding = false }

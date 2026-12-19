@@ -1,4 +1,4 @@
-// 焦点会话：主角跟着焦点会话、子代理小角色站两侧、其他在干活的会话是头顶上方的小卡片；没有焦点数据时照旧是多会话四角卡片。
+// 焦点会话：主角跟着当前会话（有会话报告过焦点就跟焦点，否则跟最近有动静的）、子代理小角色站两侧、其他在干活的会话是头顶上方的小卡片。
 // Requires Playwright (NODE_PATH may point to the bundled runtime's node_modules).
 const { chromium } = require('playwright')
 const fs = require('fs')
@@ -35,12 +35,13 @@ function manifest() {
     await page.waitForFunction(() => charId === 'claude' && !characterTarget && sheet?.img)
     return page
   }
-  // list：[{ sid, pose, event?, focus?: 'focused'|'blurred'|'unknown', subs?: [{ id, pose, done? }] }]；ts 一律取现在
+  // list：[{ sid, pose, event?, focus?: 'focused'|'blurred'|'unknown', subs?: [{ id, pose, done? }], ago?: 比现在早几秒有动静 }]；ts 默认取现在
   const feed = (page, list) => page.evaluate(list => {
-    const t = Date.now() / 1000
-    setSessionStates('claude', list.map(x => ({ sid: x.sid, pose: x.pose, event: x.event || 'PreToolUse', ts: t,
-      ...(x.focus ? { focus: { state: x.focus, ts: t } } : {}),
-      ...(x.subs ? { subagents: x.subs.map(s => ({ id: s.id, pose: s.pose, ts: t, done: !!s.done })) } : {}) })))
+    const now = Date.now() / 1000
+    setSessionStates('claude', list.map(x => { const t = now - (x.ago || 0)
+      return { sid: x.sid, pose: x.pose, event: x.event || 'PreToolUse', ts: t,
+        ...(x.focus ? { focus: { state: x.focus, ts: t } } : {}),
+        ...(x.subs ? { subagents: x.subs.map(s => ({ id: s.id, pose: s.pose, ts: t, done: !!s.done })) } : {}) } }))
   }, list)
   const focusSid = page => page.evaluate(() => focusView.sid)
   const mainClip = page => page.evaluate(() => (sheet?.url ? decodeURIComponent(sheet.url).split('/').pop().replace(/\.[^.]+$/, '') : null))
@@ -330,14 +331,32 @@ function manifest() {
       await page.close()
     }
 
-    // ---- 8. 没有焦点数据：照旧（两个以上在干活 = 四角卡片的多会话）；派活也只播「忙碌」，不播派活原片（没有焦点数据 / 没有 subagents 字段时也一样） ----
+    // ---- 8. 没有任何会话报告过焦点（focus 全是 unknown 或没有这个字段）：当前会话 = 最近有动静的那个，小角色、小卡片和焦点模式一样 ----
     {
-      const page = await boot()
-      await feed(page, [sess('A', 'reading'), sess('B', 'writing'), sess('C', 'running', 'unknown')])
-      await page.waitForFunction(() => !!multi && document.querySelectorAll('.scard').length === 3, null, { timeout: 4000 })
-      assert.equal(await page.evaluate(() => [focusView.on, document.querySelectorAll('#cardrow .scard').length, Minis.state().length, !!multi]).then(String), 'false,0,0,true')
-      assert.equal(await page.evaluate(() => pose), 'swamped', 'legacy multi mode with three busy sessions plays the swamped clip')
-      await page.close()
+      // (a) 刚开的一个会话还没切过窗口就派活：主角演忙碌，3 个子代理是 3 个小角色
+      const one = await boot()
+      await feed(one, [sess('A', 'delegating', 'unknown', { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }, { id: 'a3', pose: 'running' }] })])
+      await one.waitForFunction(() => focusView.on && focusView.sid === 'A' && Minis.state().length === 3 && document.querySelectorAll('.mini').length === 3, null, { timeout: 8000 })
+      await waitPose(one, 'busy')
+      assert.equal(await one.evaluate(() => !!multi), false, 'one unknown-focus session is not legacy multi mode')
+      await one.close()
+      // (b) 两个会话都是 unknown（B 连 focus 字段都没有）：看最近有动静的 B，它的子代理是小角色，较早的 A 在干活就是小卡片
+      const two = await boot()
+      await feed(two, [sess('A', 'writing', 'unknown', { ago: 6, subs: [{ id: 'a1', pose: 'reading' }] }), sess('B', 'thinking', undefined, { ago: 1, subs: [{ id: 'b1', pose: 'running' }, { id: 'b2', pose: 'searching' }] })])
+      await two.waitForFunction(() => focusView.sid === 'B' && Minis.state().length === 2 && focusView.cards.has('A'), null, { timeout: 8000 })
+      assert.deepEqual(await two.evaluate(() => [Minis.state().map(m => m.id).sort(), [...focusView.cards.keys()]]), [['b1', 'b2'], ['A']], 'the most recently active session B shows its minis, the older busy A is a card')
+      await feed(two, [sess('A', 'writing', 'unknown', { subs: [{ id: 'a1', pose: 'reading' }] })])   // A 又有动静了：换成看 A
+      await two.waitForFunction(() => focusView.sid === 'A' && Minis.state().length === 1 && Minis.state()[0].id === 'a1' && focusView.cards.has('B') && !focusView.cards.has('A'), null, { timeout: 8000 })
+      assert.equal(await two.evaluate(() => !!multi), false)
+      await two.close()
+      // (c) 只要有会话报告过 focused / blurred，就跟焦点：焦点会话 B 比 unknown 的 A 早有动静也以 B 为准；全部失焦时保留 B，不因为 A 更新就换过去
+      const followed = await boot()
+      await feed(followed, [sess('A', 'writing', 'unknown', { subs: [{ id: 'a1', pose: 'reading' }] }), sess('B', 'thinking', 'focused', { ago: 3, subs: [{ id: 'b1', pose: 'running' }] })])
+      await followed.waitForFunction(() => focusView.sid === 'B' && Minis.state().length === 1 && Minis.state()[0].id === 'b1' && focusView.cards.has('A'), null, { timeout: 5000 })
+      await feed(followed, [sess('A', 'writing', 'unknown', { subs: [{ id: 'a1', pose: 'reading' }] }), sess('B', 'thinking', 'blurred', { subs: [{ id: 'b1', pose: 'running' }] })])
+      await sleep(1300)
+      assert.equal(await focusSid(followed), 'B', 'once a session reported focus, a newer unknown session must not take the main character')
+      await followed.close()
       // 记下这一页里每一次 playSheet 要播的片子：先播派活再换成忙碌（用户在桌面上看到的）也会被抓到
       const recordPlays = p => p.evaluate(() => { window.plays = []; const orig = playSheet; playSheet = (a, ...r) => { window.plays.push((a.urls || []).map(decodeURIComponent).join('|')); return orig(a, ...r) } })
       const noPaiHuo = async (p, why) => {
@@ -349,7 +368,7 @@ function manifest() {
       await recordPlays(single)
       await single.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))   // 没有 subagents 字段、没有 focus 字段
       await waitPose(single, 'busy')
-      assert.equal(await single.evaluate(() => [focusView.on, Minis.state().length].join()), 'false,0', 'without focus data there are no minis')
+      assert.equal(await single.evaluate(() => [focusView.on, Minis.state().length].join()), 'false,0', 'without any session there are no minis')
       await noPaiHuo(single, 'delegating without focus and subagents')
       await single.close()
       // 插件刚开会话时 focus 是 unknown（还没有焦点事件）：同样没有 focus 数据，也没有 subagents 字段
@@ -376,6 +395,6 @@ function manifest() {
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
-    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, legacy multi without focus data, delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
+    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

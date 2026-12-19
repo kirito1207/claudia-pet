@@ -118,13 +118,13 @@ function manifest() {
     await page.evaluate(() => setPose('delegating', true))
     await page.waitForFunction(() => pose === 'busy' && sheet?.img && sheet.to === 81)
     assert.deepEqual(await page.evaluate(() => {
-      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('idle', true); holdUntil = 0; shownAt = 0
+      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('idle', true); shownAt = 0
       const r = []
-      show('delegating', true); r.push(pose, decodeURIComponent(sheet.url).includes('忙碌-左右看'), holdUntil <= Date.now())
+      show('delegating', true); r.push(pose, decodeURIComponent(sheet.url).includes('忙碌-左右看'))
       setPose('idle', true); showNow('delegating'); r.push(pose, playThrough('delegating'), decodeURIComponent(sheet.url).includes('派活'))
-      cancelExit(); clearTimeout(pending); holdUntil = 0; menuThrough = null
+      cancelExit(); clearTimeout(pending); menuThrough = null
       return r
-    }), ['busy', true, true, 'busy', false, false], 'delegating from Claude or the menu plays the busy clip (no hold, no playThrough), never the 派活 clip')
+    }), ['busy', true, 'busy', false, false], 'delegating from Claude or the menu plays the busy clip (no playThrough), never the 派活 clip')
     await page.evaluate(() => setPose('asking', true))
     await page.waitForFunction(() => pose === 'asking' && sheet?.img && sheet.to === 59)
     assert.deepEqual(await page.evaluate(() => {

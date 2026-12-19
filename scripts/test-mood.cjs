@@ -59,7 +59,7 @@ const {pathToFileURL}=require('url');
       return Object.entries(currentSessions()).map(([id,state])=>[id,state.pose]);
     }),[['a','reading'],['b','writing']]);
     await shake();await page.evaluate(()=>setMotionActive(false));await page.waitForTimeout(1200);
-    assert.equal(await page.evaluate(()=>!!multi),true);assert.equal(await page.evaluate(()=>motionMood.pending),true);
+    assert.equal(await page.evaluate(()=>[focusView.on,!!multi].join()),'true,false','two busy sessions without focus data are shown as the current session plus cards');assert.equal(await page.evaluate(()=>motionMood.pending),true);
     await page.evaluate(()=>{
       setSessionStates('claude',[{sid:'b',pose:'idle',event:'SessionStart',ts:Date.now()/1000}]);
       setSessions('claude',{});

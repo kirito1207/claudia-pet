@@ -96,7 +96,7 @@ function playSheet(a, still, key = null) {
   const prev = sheet
   if (prev?.img && prev.asset === asset && prev.key === key && sheetFront === prev.canvas && !prev.cancelLoad) {
     // 收尾时跳到循环里最像的那一帧（exit.jump）：换到另一块画布上画、两块交叉淡入，不硬切——
-    // 派活的小人一直在跑，最像的帧也和当前帧差相邻两帧的三倍，硬切会闪一下（2026-11-26）。两块画布共用这份解好的图，不重新解码
+    // 循环里一直有东西在动的动作，最像的帧也和当前帧差相邻两帧的三倍，硬切会闪一下。两块画布共用这份解好的图，不重新解码
     if (a.fadeJump) {
       const img = prev.img
       prev.img = null   // 交给新的这份；淡出的那块只留最后画出来的画面
