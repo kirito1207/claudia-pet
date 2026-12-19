@@ -120,6 +120,77 @@ namespace Claudia
             off.Host.Dispose();
             Console.WriteLine("PASS: desk position survives startup before the body is reported, and an off-screen one is pulled back by the body");
         }
+        sealed class FakeClaude : System.Windows.Forms.Form
+        {
+            protected override bool ShowWithoutActivation => true;
+        }
+        // A saved follow offset is kept while the page has not reported the body yet (margins unknown), and clamped by the body once it has.
+        public static void TestFollowPosition()
+        {
+            const int windowWidth = 608, windowHeight = 579, claudeWidth = 1200, claudeHeight = 800;   // window: 380 x 362 canvas at size 1.6
+            var hits = new object[] { new object[] { 106, 15, 169, 300 } };   // body margins left 170, top 24, right 168 at width 608
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            using (var claude = new FakeClaude
+            {
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0,
+                StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                Bounds = new Rectangle(area.Left + 400, area.Top + 50, claudeWidth, claudeHeight),
+            })
+            {
+                claude.Show();
+                Native.RECT c;
+                var probe = new Pet(null) { claudeHwnd = claude.Handle };
+                if (!probe.ClaudeRect(out c)) throw new Exception("Fake Claude window is not visible");
+                Check(c.Right - c.Left == claudeWidth, "Fake Claude window has the wrong width");
+
+                Pet Create(Dictionary<string, object> follow)
+                {
+                    Store.Settings = new Dictionary<string, object> { ["follow"] = follow };
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.claudeHwnd = claude.Handle;
+                    pet.LoadFollowOffsets();
+                    return pet;
+                }
+                Dictionary<string, object> Saved(int pastLeft) => new Dictionary<string, object> { ["right"] = c.Right - windowWidth - (c.Left - pastLeft), ["bottom"] = 100 };
+                int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
+                int SavedRight() => Convert.ToInt32(((Dictionary<string, object>)Store.Settings["follow"])["right"]);
+                void Report(Pet pet) { pet.hitRects = hits; pet.ready = true; pet.UpdateHitRects(); }
+
+                var keptFollow = Saved(150);   // window 150 px past Claude's left edge, body 20 px inside Claude's left edge
+                var kept = Create(keptFollow);
+                kept.PlaceAtOffsets();
+                Check(Left(kept) == c.Left - 150, "Saved follow offset was clamped by the window edge when placed before the body was known");
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 150, "Periodic follow clamped the window before the body was known");
+                kept.lastClaude = null;
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 150, "Re-placing from the offsets clamped the window before the body was known");
+                kept.SaveFollowOffsets();
+                Check(Left(kept) == c.Left - 150 && ReferenceEquals(Store.Settings["follow"], keptFollow), "Follow offsets were rewritten before the body was known");
+                Report(kept);
+                kept.FollowPlace();
+                Check(Left(kept) == c.Left - 150, "Body inside Claude was moved once the body was known");
+                kept.SaveFollowOffsets();
+                Check(Left(kept) == c.Left - 150 && SavedRight() == (int)keptFollow["right"], "Valid follow offset changed after the body was known");
+                kept.Host.Dispose();
+
+                var offFollow = Saved(200);   // window 200 px past the left edge, body 30 px outside
+                var off = Create(offFollow);
+                off.PlaceAtOffsets();
+                Check(Left(off) == c.Left - 200, "Off-screen saved offset was clamped before the body was known");
+                off.FollowPlace();
+                Check(Left(off) == c.Left - 200, "Periodic follow clamped an off-screen offset before the body was known");
+                Report(off);
+                off.FollowPlace();
+                Check(Left(off) == c.Left - 170, "Saved offset with the body outside Claude was not pulled back by the body bounds");
+                off.SaveFollowOffsets();
+                Check(SavedRight() == c.Right - windowWidth - (c.Left - 170), "Pulled-back follow offset was not saved once the body was known");
+                off.Host.Dispose();
+            }
+            Console.WriteLine("PASS: follow offset survives startup before the body is reported, and one with the body outside Claude is pulled back by the body");
+        }
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
     static class MotionHandoffRunner
@@ -562,7 +633,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
