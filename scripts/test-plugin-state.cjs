@@ -1,5 +1,7 @@
 // Loads plugin/hooks/register.ts (or the file given as argv[2]) with a fake engine `$` and checks the state files it writes:
-// the focus field, the per-subagent poses, their removal timers, and that the main pose is left alone.
+// the focus field, the per-subagent poses, their removal timers, that the main pose is left alone,
+// that a subagent step or focus change during a busy main turn reaches next(e) without waiting for a write, that queued writes land in call order,
+// and that the cleanup timer only runs while subagent entries exist and stops at session.end.
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -20,17 +22,22 @@ Date.now = () => clock;
   const files = new Map();
   const timers = [];   // fake $.clock.every / after: { at, every, fn }
   let focusValue = 'focused', sid = 'session-a';
+  let writeGate = null;      // while set, every fs.write waits for it
+  const sessionWrites = [];  // subagents of every write to the session file, in write order
+  const idQueue = [];        // promises handed out by the next session.id() calls, in call order
   const $ = {
     env: { get: async key => key === 'USERPROFILE' ? 'TEST-HOME' : undefined },
     fs: { exists: async () => false, read: async p => { if (!files.has(p)) throw Error('missing'); return files.get(p); },
-      write: async (p, s) => { assert.ok(s.length < 65536, `${p} too large`); files.set(p, s); } },
-    session: { id: async () => sid, usage: async () => ({ rateLimits: [] }) },
+      write: async (p, s) => { if (writeGate) await writeGate.promise; assert.ok(s.length < 65536, `${p} too large`); files.set(p, s); if (p.endsWith('claude-session-session-a.json')) sessionWrites.push(JSON.parse(s).subagents.map(x => `${x.id}:${x.pose}${x.done ? ':done' : ''}`)); } },
+    session: { id: async () => idQueue.length ? idQueue.shift() : sid, usage: async () => ({ rateLimits: [] }) },
     state: { get: async ref => { assert.deepEqual(ref, { plugin: 'engine', key: 'focus' }); return { value: focusValue, version: 1 }; } },
     clock: {
       every: (ms, fn) => { const t = { at: clock + ms, every: ms, fn }; timers.push(t); return { cancel: () => { t.dead = true; } }; },
       after: (ms, fn) => { const t = { at: clock + ms, fn }; timers.push(t); return { cancel: () => { t.dead = true; } }; },
     },
   };
+  const liveTimers = () => timers.filter(t => !t.dead).length;
+  const holdWrites = () => { let release; writeGate = { promise: new Promise(r => { release = r; }) }; return () => { writeGate = null; release(); }; };
   const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
   const advance = async seconds => {
     for (let i = 0; i < seconds; i++) {
@@ -50,6 +57,7 @@ Date.now = () => clock;
   assert.equal(session().focus.state, 'focused'); assert.equal(main().focus.state, 'focused');
   assert.equal(session().focus.ts, clock / 1000);
   assert.deepEqual(session().subagents, []); assert.deepEqual(main().subagents, []);
+  assert.equal(liveTimers(), 0, 'cleanup timer runs with no subagent entries');
 
   // focus change: session file refreshed with the same pose and event, claude-state.json only gains the field
   await advance(3);
@@ -71,17 +79,26 @@ Date.now = () => clock;
   assert.equal(files.get(prefix + 'claude-state.json'), other);
   await send('state.set', { value: 'focused' });
 
+  // two writes issued back to back land in call order even when the first one's session id resolves last
+  let resolveSlowId; idQueue.push(new Promise(r => { resolveSlowId = r; }));
+  const passThrough = async e => e;
+  const firstWrite = handlers['state.set']($, { value: 'blurred' }, passThrough);
+  const secondWrite = handlers['state.set']($, { value: 'focused' }, passThrough);
+  resolveSlowId(sid);
+  await Promise.all([firstWrite, secondWrite]); await flush();
+  assert.equal(session().focus.state, 'focused', 'a stale view overwrote the newer one');
+
   // subagent while main is busy: poses reading -> thinking -> happy(done); main pose unchanged, session file written every time
   await send('prompt.submit', {});
   assert.equal(main().pose, 'listening');
-  const seenInTool = [];
-  await send('tool.call', { tool: 'Read', agentId: 'agent-1' }, async e => { seenInTool.push(subs()); return { ...e, isError: false }; });
-  assert.deepEqual(seenInTool, [['agent-1:reading']]);
+  const writesBefore = sessionWrites.length;
+  await send('tool.call', { tool: 'Read', agentId: 'agent-1' });
+  assert.deepEqual(sessionWrites.slice(writesBefore), [['agent-1:reading'], ['agent-1:thinking']], 'writes missing or out of order');
   assert.deepEqual(subs(), ['agent-1:thinking']);
   assert.equal(main().pose, 'listening', 'subagent call changed the main pose while main was busy');
   assert.equal(session().pose, 'listening');
-  await send('tool.call', { tool: 'Bash', agentId: 'agent-1' }, async e => { seenInTool.push(subs()); return { ...e, isError: false }; });
-  assert.deepEqual(seenInTool[1], ['agent-1:running']);
+  await send('tool.call', { tool: 'Bash', agentId: 'agent-1' });
+  assert.deepEqual(sessionWrites.slice(-2), [['agent-1:running'], ['agent-1:thinking']]);
   await send('tool.call', { tool: 'Task', agentId: 'agent-2' });
   assert.deepEqual(subs(), ['agent-1:thinking', 'agent-2:thinking']);
   await send('turn.complete', { agentId: 'agent-1', reason: 'answer' });
@@ -96,6 +113,7 @@ Date.now = () => clock;
   // an entry nobody updates for 120 s leaves
   await advance(112); assert.deepEqual(subs(), ['agent-2:thinking']);
   await advance(10); assert.deepEqual(subs(), []);
+  assert.equal(liveTimers(), 0, 'cleanup timer still ticks with no subagent entries');
 
   // main idle: the existing delegating / idle behavior stays, the last subagent shows happy until it leaves
   await send('turn.complete', { reason: 'answer' });
@@ -106,12 +124,42 @@ Date.now = () => clock;
   assert.equal(main().pose, 'idle'); assert.equal(main().event, 'SubagentsDone');
   assert.deepEqual(subs(), ['agent-3:happy:done']);
   await advance(6); assert.deepEqual(subs(), []);
+  assert.equal(liveTimers(), 0, 'cleanup timer still ticks after the last entry left');
 
   // at most 20 entries, newest kept
   for (let i = 0; i < 25; i++) await send('tool.call', { tool: 'Read', agentId: `many-${i}` });
   assert.equal(session().subagents.length, 20);
   assert.equal(session().subagents.at(-1).id, 'many-24'); assert.equal(session().subagents[0].id, 'many-5');
 
+  assert.equal(liveTimers(), 1, 'cleanup timer missing or duplicated while entries exist');
+
+  // main busy: a subagent step, a subagent finish and a focus change reach next(e) without waiting for any write; the queued writes land afterwards
+  await send('prompt.submit', {});
+  const releaseWrites = holdWrites();
+  let nextCalls = 0;
+  const next = async e => { nextCalls++; return { ...e, isError: false }; };
+  const returnsWithoutWrite = async (label, pending) => {
+    let returned = false; pending.then(() => { returned = true; }, () => { returned = true; });
+    await flush();
+    assert.ok(returned, `${label} waited for a write before returning`);
+  };
+  await returnsWithoutWrite('subagent tool.call', handlers['tool.call']($, { tool: 'Read', agentId: 'busy-1' }, next));
+  await returnsWithoutWrite('subagent turn.complete', handlers['turn.complete']($, { agentId: 'busy-1', reason: 'answer' }, next));
+  await returnsWithoutWrite('focus state.set', handlers['state.set']($, { value: 'blurred' }, next));
+  assert.equal(nextCalls, 3, 'next(e) not reached on every busy-main path');
+  releaseWrites(); await flush();
+  assert.equal(session().focus.state, 'blurred'); assert.ok(subs().includes('busy-1:happy:done'), 'queued writes never landed');
+
+  // session.end stops the cleanup timer; the next subagent entry after a new session.start starts exactly one
+  const ended = await send('session.end', {}, async e => ({ sessionId: 'x' }));
+  assert.deepEqual(ended, { sessionId: 'x' }, 'session.end did not pass through to next(e)');
+  assert.equal(liveTimers(), 0, 'cleanup timer survives session.end');
+  await send('session.start', {}); assert.equal(liveTimers(), 0);
+  await send('tool.call', { tool: 'Read', agentId: 'again-1' }); await send('tool.call', { tool: 'Read', agentId: 'again-2' });
+  assert.equal(liveTimers(), 1);
+  await send('session.end', {}); assert.equal(liveTimers(), 0);
+  await send('session.end', {});   // no timer left: still fine
+
   Date.now = realNow;
-  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries and idle entries expire, main pose untouched');
+  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries and idle entries expire, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });

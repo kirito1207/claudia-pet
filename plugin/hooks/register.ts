@@ -58,13 +58,16 @@ async function tagState($: EngineInterface, sid: string, view: View): Promise<vo
 async function setState($: EngineInterface, state: State, view: View, sessionOnly = false): Promise<void> {
   try {
     heartbeat($)
-    let sid = ''
-    try { sid = await $.session.id() } catch {}
     const { pose, event, ts } = state
-    await inOrder(() => Promise.allSettled([
-      sessionOnly ? tagState($, sid, view) : write($, 'claude-state.json', { ...state, sid, noticeV: 1, ...view }),
-      sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, pose, event, ts, ...view }),
-    ]))
+    // 先排队、再在队伍里取会话 id：先取 id 再排队的话，同时进来的两次调用可能排反，旧画面盖掉新画面
+    await inOrder(async () => {
+      let sid = ''
+      try { sid = await $.session.id() } catch {}
+      return Promise.allSettled([
+        sessionOnly ? tagState($, sid, view) : write($, 'claude-state.json', { ...state, sid, noticeV: 1, ...view }),
+        sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, pose, event, ts, ...view }),
+      ])
+    })
   } catch {}   // 写不了就算了：不能影响 Claude
 }
 
@@ -148,7 +151,7 @@ type Mirror = {
   focus: Focus
   subagents: Map<string, Omit<SubagentEntry, 'id'>>   // agentId → 最后一次动静；最久没动静的排最前
   last: { pose: string; event: string }                    // 这个会话最近一次写的动作，只改焦点 / 子代理时沿用
-  reaper?: { cancel: () => void }
+  reaper?: { cancel: () => void }                          // 只在有子代理小角色时才跑，没有了就自己停
 }
 const SUBAGENT_IDLE_S = 120, DONE_SHOWN_S = 5, MAX_SUBAGENTS = 20
 const now = () => Date.now() / 1000
@@ -170,6 +173,22 @@ function mark(m: Mirror, id: string, pose: string, done = false): void {
   m.subagents.set(id, { pose, ts: now(), done })
   while (m.subagents.size > MAX_SUBAGENTS) m.subagents.delete(m.subagents.keys().next().value as string)
 }
+function stopReaper(m: Mirror): void {
+  try { m.reaper?.cancel() } catch {}
+  m.reaper = undefined
+}
+// done 的小角色 5 秒后撤、2 分钟没动静的撤：没有新事件时靠它定时刷新文件。第一个小角色出现时才开，撤光了就停，会话结束时也停
+function ensureReaper($: EngineInterface, m: Mirror): void {
+  if (m.reaper || m.subagents.size === 0) return
+  try {
+    m.reaper = $.clock.every(1000, () => {
+      const before = m.subagents.size
+      prune(m)
+      if (m.subagents.size !== before) void touch($, m).catch(() => {})
+      if (m.subagents.size === 0) stopReaper(m)
+    })
+  } catch {}
+}
 function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
   m.last = { pose: state.pose, event: state.event }
   return setState($, state, viewOf(m))
@@ -185,21 +204,12 @@ export const register: Register = on => {
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机（桌宠先演派活的收尾）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
   // 子代理 2 分钟没动静（没收到它的结束事件）就当它结束了
-  // 子代理各自的动作另外写进 subagents 字段（桌宠按它画小角色），不受上面「主对话忙就不写派活」的限制：每次变化都写这个会话的文件
+  // 子代理各自的动作另外写进 subagents 字段（桌宠按它画小角色），不受上面「主对话忙就不写派活」的限制：每次变化都写这个会话的文件（主对话忙时不等写完再放行）
   let mainBusy = false
   const m = newMirror()
   on('session.start', async ($, e, next) => {
-    mainBusy = false; m.subagents.clear()
+    mainBusy = false; m.subagents.clear(); stopReaper(m)
     try { m.focus = { state: focusOf((await $.state.get({ plugin: 'engine', key: 'focus' })).value), ts: now() } } catch {}
-    // done 的小角色 5 秒后撤、2 分钟没动静的撤：没有新事件时靠它定时刷新文件
-    try {
-      m.reaper?.cancel()
-      m.reaper = $.clock.every(1000, () => {
-        const before = m.subagents.size
-        prune(m)
-        if (m.subagents.size !== before) void touch($, m).catch(() => {})
-      })
-    } catch {}
     void ensurePet($).catch(() => {})
     await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
     // 这次会话 Claude Code 一个认得的额度都没报（换成别的模型 / 别家接口时就是这样）：写一份空额度把旧数字清掉，
@@ -214,7 +224,13 @@ export const register: Register = on => {
   // 窗口 / 标签页的焦点变了（引擎按会话各自报）：原样记下，防抖由桌宠做。只刷新这个会话的文件，不动主对话的动作
   on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => {
     m.focus = { state: focusOf(e.value), ts: now() }
-    await touch($, m)
+    void touch($, m).catch(() => {})   // 不等写完再放行：写文件按顺序排队，不会乱
+    return next(e)
+  })
+
+  // 会话结束（含这个外挂被关掉）：停掉清理定时器
+  on('session.end', async ($, e, next) => {
+    stopReaper(m)
     return next(e)
   })
 
@@ -232,8 +248,9 @@ export const register: Register = on => {
     if (e.agentId) {
       const id = String(e.agentId)
       mark(m, id, poseForTool(e.tool))
+      ensureReaper($, m)
       if (!mainBusy) await put($, m, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
-      else await touch($, m)
+      else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
       const r = await next(e)
       if (m.subagents.get(id)?.done === false) {   // 这一步做完、下一步还没开始：想事情（不等这次写完再放行）
         mark(m, id, 'thinking')
@@ -253,8 +270,9 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) {   // 子代理做完：不庆祝、不发「完成」通知，主对话接着干；最后一个做完、主对话也闲着，回待机
       mark(m, String(e.agentId), 'happy', true)
+      ensureReaper($, m)
       if (!mainBusy && liveSubagents(m) === 0) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
-      else await touch($, m)
+      else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
       return next(e)
     }
     const r = await next(e)
