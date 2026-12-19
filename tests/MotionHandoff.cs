@@ -72,6 +72,54 @@ namespace Claudia
             }
             Console.WriteLine("PASS: real DirectHost handoff preserves position and skips stale and duplicate window moves");
         }
+        // A saved desktop position is kept while the page has not reported the body yet (margins unknown), and clamped by the body once it has.
+        public static void TestDeskPosition()
+        {
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            const int windowWidth = 608, windowHeight = 579;   // 380 x 362 canvas at size 1.6
+            Check(area.Right - area.Left >= windowWidth + 200 && area.Bottom - area.Top >= windowHeight, "Primary work area too small for the desk position test");
+            var hits = new object[] { new object[] { 106, 15, 169, 300 } };   // body 106..275 in canvas px: margins left 170, top 24, right 168 at width 608
+
+            Pet Create(int savedX, int savedY)
+            {
+                Store.Settings = new Dictionary<string, object> { ["desk"] = new Dictionary<string, object> { ["x"] = savedX, ["y"] = savedY } };
+                var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                pet.hwnd = pet.Host.Handle;
+                pet.desktopMode = true;
+                return pet;
+            }
+            int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
+            int Top(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+            int SavedX() => Convert.ToInt32(((Dictionary<string, object>)Store.Settings["desk"])["x"]);
+
+            var kept = Create(area.Left - 150, area.Top);
+            kept.PlaceOnDesktop();
+            Check(Left(kept) == area.Left - 150 && Top(kept) == area.Top, "Saved desk position was clamped by the window edge before the body was known");
+            kept.DesktopPlace();
+            Check(Left(kept) == area.Left - 150, "Periodic clamp moved the window before the body was known");
+            kept.SaveDeskPosition();
+            Check(SavedX() == area.Left - 150, "Desk position was rewritten before the body was known");
+            kept.hitRects = hits;
+            kept.ready = true;
+            kept.UpdateHitRects();
+            kept.DesktopPlace();
+            Check(Left(kept) == area.Left - 150, "Body inside the work area was moved once the body was known");
+            kept.SaveDeskPosition();
+            Check(SavedX() == area.Left - 150, "Valid desk position changed after the body was known");
+            kept.Host.Dispose();
+
+            var off = Create(area.Left - 200, area.Top);   // body 30 px past the left edge; the window centre stays on the primary monitor whatever sits to its left
+            off.PlaceOnDesktop();
+            Check(Left(off) == area.Left - 200, "Off-screen saved position was clamped before the body was known");
+            off.hitRects = hits;
+            off.ready = true;
+            off.UpdateHitRects();
+            off.DesktopPlace();
+            Check(Left(off) == area.Left - 170, "Off-screen saved position was not pulled back by the body bounds");
+            off.Host.Dispose();
+            Console.WriteLine("PASS: desk position survives startup before the body is reported, and an off-screen one is pulled back by the body");
+        }
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
     static class MotionHandoffRunner
@@ -514,7 +562,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
