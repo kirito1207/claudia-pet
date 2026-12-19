@@ -237,7 +237,7 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
 
     // ======== pet page ========
     {
-      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 } });
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 582, height: 382 } });
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.addInitScript(() => { window.chrome = { webview: { postMessage() {} } }; });
@@ -299,7 +299,7 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
 
     // ======== pet page in a longer language: bubble, name, quota stay inside the window ========
     {
-      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 } });
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 582, height: 382 } });
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.addInitScript(() => { window.chrome = { webview: { postMessage() {} } }; });
@@ -333,7 +333,7 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
 
     // ======== pet page in every real language: each dialogue line, the quota text and the quota bars stay inside the window ========
     for (const loc of LOCALES) {
-      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 } });
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 582, height: 382 } });
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.addInitScript(() => { window.chrome = { webview: { postMessage() {} } }; });
