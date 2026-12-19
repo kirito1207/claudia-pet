@@ -8,7 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // claude-state.json 和 claude-session-*.json 另带两个字段：
 //   focus      {state: focused|blurred|unknown, ts}   这个会话的窗口 / 标签页有没有焦点（引擎的 focus 状态），ts 是最后一次变化（秒）
 //   subagents  [{id, pose, ts, done}]                 子代理各自的动作（最多 20 个）：工具开始 = 对应动作，工具返回 = thinking，结束 = happy 且 done
-//                                                     done 的 5 秒后撤掉，2 分钟没动静的也撤掉
+//                                                     done 的 5 秒后撤掉；还在不在跑以引擎记的子代理状态为准（见 reconcile），取不到状态时 2 分钟没动静的才撤
 // 会话开始、你发消息时顺便看一眼桌宠在不在，不在就叫她出来（交给 claudia-pet.exe --ensure，见 app/src/Ensure.cs）。
 // 只写本机的状态文件，不改 Claude 的行为，出错也不影响会话。改自 CrossPet 的 Claude Code mod（MIT）。
 
@@ -141,18 +141,26 @@ type Mirror = {
   focus: Focus
   subagents: Map<string, Omit<SubagentEntry, 'id'>>   // agentId → 最后一次动静；最久没动静的排最前
   last: { pose: string; event: string }                    // 这个会话最近一次写的动作，只改焦点 / 子代理时沿用
+  mainBusy: boolean                                        // 主对话这一轮还在干活：子代理全结束时只有它闲着才回待机
+  listed: Set<string>                                      // 名单里出现过的 agentId：只有这些才会因为名单里没有而撤掉（工作流的子代理、引擎自己的分叉不在名单里）
+  busy: Map<string, number>                                // agentId → 还没返回的工具调用数；取不到引擎状态时，有工具在跑的不按「没动静」撤
   reaper?: { cancel: () => void }                          // 只在有子代理小角色时才跑，没有了就自己停
 }
-const SUBAGENT_IDLE_S = 120, DONE_SHOWN_S = 5, MAX_SUBAGENTS = 20
+const SUBAGENT_IDLE_S = 120, DONE_SHOWN_S = 5, MAX_SUBAGENTS = 20, SUBAGENT_POLL_MS = 2000
 const now = () => Date.now() / 1000
-const newMirror = (): Mirror => ({ focus: { state: 'unknown', ts: now() }, subagents: new Map(), last: { pose: 'idle', event: 'SessionStart' } })
+const newMirror = (): Mirror => ({ focus: { state: 'unknown', ts: now() }, mainBusy: false, subagents: new Map(), listed: new Set(), busy: new Map(), last: { pose: 'idle', event: 'SessionStart' } })
 function prune(m: Mirror): void {
   const t = now()
-  for (const [id, s] of m.subagents) if (s.done ? t - s.ts >= DONE_SHOWN_S : t - s.ts > SUBAGENT_IDLE_S) m.subagents.delete(id)
+  for (const [id, s] of m.subagents) if (s.done ? t - s.ts >= DONE_SHOWN_S : t - s.ts > SUBAGENT_IDLE_S && !m.busy.get(id)) m.subagents.delete(id)
 }
+function addBusy(m: Mirror, id: string, delta: number): void {
+  const n = (m.busy.get(id) ?? 0) + delta
+  if (n > 0) m.busy.set(id, n); else m.busy.delete(id)
+}
+const aliveOf = (m: Mirror) => [...m.subagents.values()].filter(s => !s.done).length
 function liveSubagents(m: Mirror): number {
   prune(m)
-  return [...m.subagents.values()].filter(s => !s.done).length
+  return aliveOf(m)
 }
 function viewOf(m: Mirror): View {
   prune(m)
@@ -167,16 +175,38 @@ function stopReaper(m: Mirror): void {
   try { m.reaper?.cancel() } catch {}
   m.reaper = undefined
 }
-// done 的小角色 5 秒后撤、2 分钟没动静的撤：没有新事件时靠它定时刷新文件。第一个小角色出现时才开，撤光了就停，会话结束时也停
+// 对一遍引擎记的子代理状态（$.agent.list()），只看已经在小角色里的 id：pending / running / waiting 是还在干，刷新 ts；
+// 别的状态（completed、failed、idle、killed）当结束，演 done；名单里出现过又没有了的撤掉（已经是 done 的留给 5 秒计时；从没出现过的走下面的兜底）。返回有没有变化。
+// 取不到名单（没有 $.agent、list() 抛错）就抛出去，名单从没列过的 id 也一样：ts 不再刷新，prune 的 120 秒规则兜底（有工具在跑的不撤）
+const RUNNING = new Set(['pending', 'running', 'waiting'])
+async function reconcile($: EngineInterface, m: Mirror): Promise<boolean> {
+  const ids = [...m.subagents.keys()]   // await 期间新来的 id 名单里可能还没有，不能当成不存在
+  const status = new Map((await $.agent.list()).map(a => [a.id, a.status]))
+  let changed = false
+  for (const id of ids) {
+    const s = m.subagents.get(id), st = status.get(id)
+    if (!s) continue
+    if (st !== undefined) m.listed.add(id)
+    if (st === undefined) { if (!s.done && m.listed.has(id)) { m.subagents.delete(id); changed = true } }   // done 的照常演满 5 秒
+    else if (RUNNING.has(st)) { if (!s.done) s.ts = now() }
+    else if (!s.done) { mark(m, id, 'happy', true); changed = true }
+  }
+  return changed
+}
+async function pollSubagents($: EngineInterface, m: Mirror): Promise<void> {
+  const before = m.subagents.size, aliveBefore = aliveOf(m)
+  const changed = await reconcile($, m).catch(() => false)
+  prune(m)
+  // 最后一个子代理没经过 turn.complete 就结束了（被停掉）：和事件那条路一样让主角回待机，只在这一次变化时写
+  if (aliveBefore > 0 && aliveOf(m) === 0 && !m.mainBusy) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
+  else if (changed || m.subagents.size !== before) await touch($, m)
+  if (m.subagents.size === 0) stopReaper(m)
+}
+// 定时对状态、撤 done 的小角色（5 秒后）：没有新事件时靠它刷新文件。第一个小角色出现时才开，撤光了就停，会话结束时也停
 function ensureReaper($: EngineInterface, m: Mirror): void {
   if (m.reaper || m.subagents.size === 0) return
   try {
-    m.reaper = $.clock.every(1000, () => {
-      const before = m.subagents.size
-      prune(m)
-      if (m.subagents.size !== before) void touch($, m).catch(() => {})
-      if (m.subagents.size === 0) stopReaper(m)
-    })
+    m.reaper = $.clock.every(SUBAGENT_POLL_MS, () => { void pollSubagents($, m).catch(() => {}) })
   } catch {}
 }
 function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
@@ -193,12 +223,11 @@ export const register: Register = on => {
   // 子代理和主对话同时干活（2026-11-26 用户定）：派活以后主对话照常换动作；
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机。桌宠把派活演成「忙碌」（子代理是两侧的小角色）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
-  // 子代理 2 分钟没动静（没收到它的结束事件）就当它结束了
+  // 子代理还在不在跑，以引擎记的状态为准（reconcile 每 2 秒对一次）；取不到状态时，2 分钟没动静、也没有工具在跑的就当它结束了
   // 子代理各自的动作另外写进 subagents 字段（桌宠按它画小角色），不受上面「主对话忙就不写派活」的限制：每次变化都写这个会话的文件（主对话忙时不等写完再放行）
-  let mainBusy = false
   const m = newMirror()
   on('session.start', async ($, e, next) => {
-    mainBusy = false; m.subagents.clear(); stopReaper(m)
+    m.mainBusy = false; m.subagents.clear(); m.busy.clear(); m.listed.clear(); stopReaper(m)
     try { m.focus = { state: focusOf((await $.state.get({ plugin: 'engine', key: 'focus' })).value), ts: now() } } catch {}
     void ensurePet($).catch(() => {})
     await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
@@ -227,7 +256,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     void ensurePet($).catch(() => {})
     tools = 0
-    mainBusy = true
+    m.mainBusy = true
     await put($, m, { pose: 'listening', event: 'UserPromptSubmit', tool: '', ts: now() })
     return next(e)
   })
@@ -239,9 +268,11 @@ export const register: Register = on => {
       const id = String(e.agentId)
       mark(m, id, poseForTool(e.tool))
       ensureReaper($, m)
-      if (!mainBusy) await put($, m, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
+      if (!m.mainBusy) await put($, m, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
       else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
-      const r = await next(e)
+      addBusy(m, id, 1)
+      let r
+      try { r = await next(e) } finally { addBusy(m, id, -1) }
       if (m.subagents.get(id)?.done === false) {   // 这一步做完、下一步还没开始：想事情（不等这次写完再放行）
         mark(m, id, 'thinking')
         void touch($, m).catch(() => {})
@@ -261,14 +292,14 @@ export const register: Register = on => {
     if (e.agentId) {   // 子代理做完：不庆祝、不发「完成」通知，主对话接着干；最后一个做完、主对话也闲着，回待机
       mark(m, String(e.agentId), 'happy', true)
       ensureReaper($, m)
-      if (!mainBusy && liveSubagents(m) === 0) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
+      if (!m.mainBusy && liveSubagents(m) === 0) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
       else void touch($, m).catch(() => {})   // 以前这条路不写文件、直接放行：不等写完
       return next(e)
     }
     const r = await next(e)
     const pose = e.reason === 'answer' ? (tools >= BIG_JOB_TOOLS ? 'proud' : 'happy') : e.reason === 'aborted' ? 'surprised' : 'oops'
     tools = 0
-    mainBusy = false
+    m.mainBusy = false
     if (liveSubagents(m) > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
       const ts = now()
       await put($, m, { pose: 'delegating', event: 'Stop', tool: '', ts, after: pose, afterTs: ts })
