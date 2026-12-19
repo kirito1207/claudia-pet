@@ -15,6 +15,7 @@ namespace Claudia
         // 找 Claude 主窗口时只认有标题的 Chrome_WidgetWin_1：Process.MainWindowHandle 有时会拿到 Claude 留下的空白阴影窗口（SysShadow）。
         // 「终端机窗口里」（mode = "terminal"）照同一套摆法，只是跟的窗口换成最后点过的终端机（常见终端机和 VS Code，见 FollowNative.TerminalExes）：
         // 点哪个终端机就搬进哪个；最后点的那个关了、最小化、在别的虚拟桌面、或者一个都没点过，就像 Claude 最小化时一样藏起来；
+        // 「最后点过的终端机」在任何模式下都记（前台换了就看一眼），从别的模式切进来也是搬进真正最后点的那个；记着的窗口每次用之前先核对还是不是原来那个（见 DropStaleTerminal）；
         // 不看 Claude 在不在，Claude 没开也不退出。所有终端机共用一组离右下角的距离，单独记在 settings 的 followTerminal，和 follow 分开。
         // 下面注释和 shownInClaude、lastClaude、PlaceAbove 的 claude 参数说的「Claude 窗口」，终端机窗口里时指最后点过的终端机
         const int DefaultOffRight = 40, DefaultOffBottom = 100;
@@ -24,7 +25,8 @@ namespace Claudia
         bool shownInClaude, dragging;
         IntPtr claudeHwnd = IntPtr.Zero;
         volatile bool terminalMode;      // 待在终端机窗口里（desktopMode 为假时才有意义）
-        IntPtr terminalHwnd = IntPtr.Zero;   // 最后点过的终端机窗口
+        IntPtr terminalHwnd = IntPtr.Zero;   // 最后点过的终端机窗口（任何模式下都记）
+        uint terminalPid;                    // 记下它时它所属的进程：窗口关了、句柄被别的窗口拿去用，进程号就对不上
         /// <summary>现在跟的窗口：终端机窗口里是最后点过的终端机，不然是 Claude</summary>
         IntPtr FollowHwnd => terminalMode ? terminalHwnd : claudeHwnd;
         HashSet<uint> claudePids = new HashSet<uint>();
@@ -64,7 +66,7 @@ namespace Claudia
             // 后台线程只调 Windows 的窗口函数，摆位置用 SWP_ASYNCWINDOWPOS（不等界面线程处理完）；平时不跑，只在切换窗口后跑 0.5 秒
             foregroundHook = FollowNative.OnForeground(front =>
             {
-                if (terminalMode) FollowTerminal(front);   // 点了终端机：她搬进它的窗口，再按下面的守护摆层级
+                TrackTerminal(front);   // 点了终端机：记下来；终端机窗口里她还搬进它的窗口，再按下面的守护摆层级
                 // 桌面模式：前台换了就重摆层级（被别的置顶窗口挤下去时钉回来、不置顶时让到新前台窗口后面、刚进独占全屏时让开）。
                 // 回调在界面线程上（WINEVENT_OUTOFCONTEXT）；新窗口有时激活后才把自己提上来，0.3 秒后再摆一次
                 if (desktopMode) { UpdateDeskLayer(); After(300, UpdateDeskLayer); }
@@ -210,6 +212,7 @@ namespace Claudia
         bool TargetRect(out Native.RECT r)
         {
             r = default;
+            if (terminalMode) DropStaleTerminal();
             var h = FollowHwnd;
             if (h == IntPtr.Zero || !Native.IsWindowVisible(h) || FollowNative.IsIconic(h) || terminalMode && FullscreenNative.Cloaked(h)) return false;
             if (FollowNative.DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0) return r.Right > r.Left;
@@ -217,17 +220,12 @@ namespace Claudia
         }
 
         /// <summary>启动时 / 回到默认位置：窗口一出来就直接摆进 Claude 窗口（找不到 Claude 就先放屏幕外），不先在别处闪一下。
-        /// 终端机窗口里：这一刻的前台窗口是终端机就进它，不是就接着用最后点过的，一个都没有就先放屏幕外</summary>
+        /// 终端机窗口里：进最后点过的终端机（PlaceHome 已把这一刻的前台终端机记下），一个都没有就先放屏幕外</summary>
         void PlaceInTarget()
         {
             LoadFollowOffsets();
             pidsAt = DateTime.UtcNow;
-            if (terminalMode)
-            {
-                var front = FollowNative.TerminalOf(FullscreenNative.GetForegroundWindow());
-                if (front != IntPtr.Zero) terminalHwnd = front;
-            }
-            else
+            if (!terminalMode)
             {
                 claudePids = FollowNative.ClaudeAppPids();
                 claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
@@ -235,12 +233,37 @@ namespace Claudia
             PlaceAtOffsets();
         }
 
-        /// <summary>前台换成了 front：它（的顶层窗口）是终端机就成了她要待的那个，马上搬过去；不是终端机就不动，接着待在最后点过的那个里</summary>
+        /// <summary>记着的终端机窗口已经不是原来那个了（关了，或者句柄被别的进程的窗口拿去用）就忘掉它：她藏起来，等你点终端机才出来</summary>
+        void DropStaleTerminal()
+        {
+            if (terminalHwnd == IntPtr.Zero || FollowNative.IsSameProcessWindow(terminalHwnd, terminalPid)) return;
+            terminalHwnd = IntPtr.Zero; terminalPid = 0; lastClaude = null;
+        }
+
+        /// <summary>前台换成了 front：它（的顶层窗口）是终端机就记成最后点过的，给出 true；不是就给出 false，什么也不动。任何模式下都记，只有终端机窗口里才搬（FollowTerminal）</summary>
+        bool RememberTerminal(IntPtr front)
+        {
+            DropStaleTerminal();
+            var t = FollowNative.TerminalOf(front);
+            if (t == IntPtr.Zero) return false;
+            if (t != terminalHwnd)
+            {
+                terminalHwnd = t; Native.GetWindowThreadProcessId(t, out terminalPid);
+                if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
+            }
+            return true;
+        }
+
+        /// <summary>前台换成了 front：任何模式下都记下最后点的终端机，只有终端机窗口里才搬</summary>
+        void TrackTerminal(IntPtr front)
+        {
+            if (terminalMode) FollowTerminal(front); else RememberTerminal(front);
+        }
+
+        /// <summary>前台换成了 front：它是终端机就成了她要待的那个，马上搬过去；不是终端机就不动，接着待在最后点过的那个里</summary>
         void FollowTerminal(IntPtr front)
         {
-            var t = FollowNative.TerminalOf(front);
-            if (t == IntPtr.Zero) return;
-            if (t != terminalHwnd) { terminalHwnd = t; lastClaude = null; }
+            if (!RememberTerminal(front)) return;
             WatchTargetMoves();
             FollowPlace();
             UpdateFollowMark();
@@ -325,7 +348,12 @@ namespace Claudia
             y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h)));
         }
 
-        void PlaceHome() { if (desktopMode) PlaceOnDesktop(); else PlaceInTarget(); }
+        /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）</summary>
+        void PlaceHome()
+        {
+            RememberTerminal(FullscreenNative.GetForegroundWindow());
+            if (desktopMode) PlaceOnDesktop(); else PlaceInTarget();
+        }
 
         /// <summary>分辨率、任务栏位置变了，或者那块屏幕拔掉了：夹回看得见的地方。本体范围未知时不夹（启动时存下的位置等网页报来再夹）</summary>
         void ClampDesktopWindow()
@@ -459,6 +487,14 @@ namespace Claudia
                 return path == null ? null : System.IO.Path.GetFileName(path);
             };
             [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+            [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+            /// <summary>h 还是个窗口、而且还属于记下它时的那个进程（pid）：窗口关了、或句柄被别的进程的窗口拿去用就不是</summary>
+            public static bool IsSameProcessWindow(IntPtr h, uint pid)
+            {
+                if (!IsWindow(h)) return false;
+                Native.GetWindowThreadProcessId(h, out var now);
+                return now == pid;
+            }
             /// <summary>h 的顶层窗口是终端机就给出它，不是就 IntPtr.Zero。要看得见、有标题、不是工具窗口（同 FindClaudeMain：挡掉空白的阴影窗口和弹出的小窗）</summary>
             public static IntPtr TerminalOf(IntPtr h)
             {

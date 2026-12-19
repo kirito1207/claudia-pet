@@ -236,8 +236,14 @@ namespace Claudia
                 Check(FollowNative.TerminalOf(untitled.Handle) == IntPtr.Zero, "A window without a title was taken as a terminal");
                 Check(FollowNative.TerminalOf(IntPtr.Zero) == IntPtr.Zero, "No window was taken as a terminal");
                 Native.RECT lc, rc;
-                Check(new Pet(null) { terminalMode = true, terminalHwnd = left.Handle }.TargetRect(out lc) && lc.Right - lc.Left == termWidth, "Fake terminal is not visible");
-                Check(new Pet(null) { terminalMode = true, terminalHwnd = right.Handle }.TargetRect(out rc) && rc.Left != lc.Left, "Fake terminals share a position");
+                Pet Tracking(IntPtr h)   // a bare pet whose last focused terminal is h (pid recorded as the real hook does)
+                {
+                    var p = new Pet(null) { terminalMode = true };
+                    Check(p.RememberTerminal(h), "Fake terminal was not remembered");
+                    return p;
+                }
+                Check(Tracking(left.Handle).TargetRect(out lc) && lc.Right - lc.Left == termWidth, "Fake terminal is not visible");
+                Check(Tracking(right.Handle).TargetRect(out rc) && rc.Left != lc.Left, "Fake terminals share a position");
 
                 Pet Create(Dictionary<string, object> terminalOffsets, Dictionary<string, object> follow)
                 {
@@ -317,12 +323,12 @@ namespace Claudia
                 Check(InTerminal(pet1, lc), "Pet did not come back when its terminal showed again");
                 left.Close();
                 pet1.FollowPlace();
-                Check(Hidden(pet1), "Pet stayed visible after its terminal was closed");
+                Check(Hidden(pet1) && pet1.terminalHwnd == IntPtr.Zero, "Pet stayed visible after its terminal was closed, or kept its handle");
                 Done(pet1);
 
                 // startup guard: a saved terminal offset is kept while the body is unknown, then pulled back by the body
                 exes[other.Handle] = "wezterm-gui.exe";
-                Native.RECT oc; new Pet(null) { terminalMode = true, terminalHwnd = other.Handle }.TargetRect(out oc);
+                Native.RECT oc; Tracking(other.Handle).TargetRect(out oc);
                 var offSaved = new Dictionary<string, object> { ["right"] = oc.Right - windowWidth - (oc.Left - 400), ["bottom"] = 100 };   // window 400 px past the left edge, body 69 px outside
                 var pet2 = Create(offSaved, followUntouched);
                 pet2.FollowTerminal(other.Handle);
@@ -338,6 +344,38 @@ namespace Claudia
                 Check(Convert.ToInt32(((Dictionary<string, object>)Store.Settings["followTerminal"])["right"]) == oc.Right - windowWidth - (oc.Left - 331) && ReferenceEquals(Store.Settings["follow"], followUntouched), "Pulled-back terminal offset was not saved to followTerminal alone");
                 Done(pet2);
 
+                // last focused terminal is tracked in every mode: A in terminal mode -> desktop -> focus B -> terminal = B (not the stale A)
+                right.WindowState = System.Windows.Forms.FormWindowState.Normal;
+                var petA = Create(null, null);
+                Check(Tracking(right.Handle).TargetRect(out rc), "Restored fake terminal is not visible");
+                petA.TrackTerminal(other.Handle);
+                Check(petA.terminalHwnd == other.Handle && InTerminal(petA, oc), "Terminal A did not take the pet before the mode switch");
+                petA.SwitchArea(Area.Desktop);
+                Check(petA.desktopMode && !petA.terminalMode && petA.terminalHwnd == other.Handle, "Switching to the desktop lost terminal A");
+                petA.TrackTerminal(right.Handle);   // click terminal B while on the desktop: remembered, the pet stays where it is
+                Check(petA.terminalHwnd == right.Handle && petA.desktopMode, "Focusing terminal B in desktop mode was not remembered");
+                petA.TrackTerminal(other.Handle); petA.TrackTerminal(right.Handle);
+                petA.TrackTerminal(IntPtr.Zero);   // a non-terminal focus never forgets the last terminal
+                Check(petA.terminalHwnd == right.Handle, "Focusing a non-terminal in desktop mode changed the remembered terminal");
+                petA.SwitchArea(Area.Terminal);
+                Check(petA.terminalHwnd == right.Handle && InTerminal(petA, rc), "Switching into terminal mode did not go to the last focused terminal B");
+                Done(petA);
+
+                // a remembered window that is gone or reused by another process is dropped on use: the pet hides until a terminal is focused
+                var petB = Create(null, null);
+                petB.TrackTerminal(other.Handle);
+                Check(InTerminal(petB, oc), "Pet did not go into the terminal before the stale check");
+                petB.terminalPid++;   // the handle now belongs to another process, as a reused handle would
+                petB.FollowPlace();
+                Check(Hidden(petB) && petB.terminalHwnd == IntPtr.Zero, "A terminal handle reused by another process was still followed");
+                petB.TrackTerminal(other.Handle);   // really focused again: remembered fresh
+                Check(InTerminal(petB, oc), "Focusing the terminal again did not bring the pet back after the stale drop");
+                petB.SwitchArea(Area.Desktop);
+                petB.terminalPid++;
+                petB.SwitchArea(Area.Terminal);
+                Check(Hidden(petB) && petB.terminalHwnd == IntPtr.Zero, "A stale terminal remembered in another mode was followed after switching into terminal mode");
+                Done(petB);
+
                 // modes: terminal is accepted everywhere a mode is read; the Claude area never picks it
                 Check(Store.NormalizeMode("terminal") == "terminal" && Store.NormalizeMode("desktop") == "desktop" && Store.NormalizeMode("claude") == "claude" && Store.NormalizeMode("x") == "claude" && Store.NormalizeMode(null) == "claude", "Mode normalizer");
                 Check(PetHubNames.Info("n", "terminal")["mode"] as string == "terminal" && PetHubNames.InfoFromSettings(new Dictionary<string, object> { ["mode"] = "terminal" })["mode"] as string == "terminal", "Hub did not keep mode terminal");
@@ -349,7 +387,7 @@ namespace Claudia
                 FollowNative.ExeOfWindow = oldExeOf;
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
-            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name), hides when it is minimized or closed or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
+            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
         }
         // The right-click action menu is built from the character folder: an animation marked "hidden": true must not be listed, the same entry without it must be.
         public static void TestActionMenu(string id)
