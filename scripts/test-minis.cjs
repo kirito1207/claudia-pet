@@ -166,22 +166,127 @@ function manifest() {
       await page.close()
     }
 
-    // ---- 4. 派活 / 有子代理：播「忙碌」不播「派活」 ----
+    // ---- 4. 派活 / 只在等子代理：播待机不播「派活」；自己在做事（思考没子代理、读写搜跑）照演 ----
     {
       const page = await boot()
       await feed(page, [sess('A', 'delegating', 'focused')])
-      await waitPose(page, 'busy')
-      await page.waitForFunction(() => sheet?.url && decodeURIComponent(sheet.url).includes('忙碌-左右看'))
+      await waitPose(page, 'idle')
+      await page.waitForFunction(() => sheet?.url)
       assert.ok(!(await mainClip(page)).includes('派活'), 'delegating must not play the 派活 clip')
       assert.equal(await page.evaluate(() => Minis.state().length), 0)
       await feed(page, [sess('A', 'thinking', 'focused')])
       await waitPose(page, 'thinking')
       await feed(page, [sess('A', 'thinking', 'focused', { subs: [{ id: 'x1', pose: 'reading' }] })])
-      await waitPose(page, 'busy')
-      assert.equal(await mainClip(page), '忙碌-左右看', 'with minis on stage the main character plays the busy clip')
+      await waitPose(page, 'idle')
+      assert.ok(!(await mainClip(page)).includes('忙碌'), 'waiting only on subagents does not play the busy clip')
       await feed(page, [sess('A', 'thinking', 'focused', { subs: [] })])
       await waitPose(page, 'thinking')
       await page.close()
+    }
+
+    // ---- 4b. 只在等子代理：待机 + 闲置随机小动作（全部分组，含走路），间隔 / 开关 / 频率都是闲置设置的；自己在做事照演并不抽小动作 ----
+    {
+      const twoSubs = { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }] }
+      const minisCount = p => p.evaluate(() => Minis.state().length)
+      const demoCount = p => p.evaluate(() => document.querySelectorAll('#cards > .scard').length)
+      const waiting = async () => {
+        const p = await boot()
+        await feed(p, [sess('A', 'delegating', 'focused', twoSubs)])
+        await p.waitForFunction(() => Minis.state().length === 2 && pose === 'idle')
+        await p.evaluate(() => setBehavior({ idleEnabled: true, idleFrequency: 'normal' }))
+        return p
+      }
+      // (1) 派活 + 2 个子代理：idleTick 抽到小动作（Math.random = 0 抽第一组第一个），演完回待机，小角色一直是 2 个
+      {
+        const page = await waiting()
+        assert.equal(await page.evaluate(() => aiActivity()), null, 'waiting only on subagents is not working')
+        await page.evaluate(() => { Math.random = () => 0; idleTick() })
+        const action = await page.evaluate(() => pose)
+        assert.notEqual(action, 'idle', 'idleTick must start a random small action while only waiting on subagents')
+        assert.equal(await minisCount(page), 2, 'minis stay while the main character plays the small action')
+        assert.equal(await demoCount(page), 0, 'no demo cards during the small action')
+        // 演到一半来了新的思考 / 派活事件：不打断小动作（事件的换姿态要等最短停留 2.5 秒，所以等过这段再看）
+        await feed(page, [sess('A', 'thinking', 'focused', twoSubs)])
+        await sleep(2800)
+        assert.equal(await page.evaluate(() => pose), action, 'a new thinking event must not cut the small action short')
+        await page.waitForFunction(() => pose === 'idle', null, { timeout: 8000 })
+        await page.evaluate(() => idleTick())
+        assert.equal(await page.evaluate(() => pose), action)
+        await feed(page, [sess('A', 'delegating', 'focused', twoSubs)])
+        await sleep(2800)
+        assert.equal(await page.evaluate(() => pose), action, 'a new delegating event must not cut the small action short')
+        await page.waitForFunction(() => pose === 'idle', null, { timeout: 15000 })   // 小动作自己回待机，不是回忙碌
+        assert.equal(await minisCount(page), 2)
+        assert.ok(!(await mainClip(page)).includes('忙碌') && !(await mainClip(page)).includes('派活'))
+        // 子代理在跑：每秒刷新 lastActive，她不会睡着（idleTick 的睡觉判断看 Date.now() - lastActive）
+        await page.evaluate(() => { lastActive = Date.now() - 20 * 60 * 1000 })
+        await page.waitForFunction(() => Date.now() - lastActive < 1500, null, { timeout: 3000 })
+        await page.close()
+      }
+      // (1b) 走路分组不过滤：Math.random 取最后一组（走路）：演走路、发走路指令给外壳，小角色留在页面里（窗口由外壳挪，小角色跟着），走完回待机
+      {
+        const page = await waiting()
+        await page.evaluate(() => { window.messages.length = 0; Math.random = () => .999; idleTick() })
+        const walk = await page.evaluate(() => ({ pose, walking: !!walking, walkable: !!anim(pose)?.walk }))
+        assert.ok(walk.walking && walk.walkable, `the last action group is walking: ${JSON.stringify(walk)}`)
+        await page.waitForFunction(() => window.messages.some(m => m.walk && m.walk.speed > 0), null, { timeout: 8000 })
+        const rel = () => page.evaluate(() => { const b = $('body').getBoundingClientRect(); return [...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.left - b.left), Math.round(r.top - b.top)] }) })
+        const before = await rel()
+        await sleep(1500)
+        assert.equal(await minisCount(page), 2, 'both minis stay while she walks')
+        assert.deepEqual(await rel(), before, 'minis keep their place relative to her while she walks')
+        await page.evaluate(() => walkEnded('done'))
+        await page.waitForFunction(() => pose === 'idle' && !walking, null, { timeout: 8000 })
+        assert.equal(await minisCount(page), 2)
+        await page.close()
+      }
+      // (2) 间隔跟频率设置走（Math.random = .5 时 delay 正好是设置的间隔）；开关关掉不抽
+      {
+        const page = await waiting()
+        const delays = await page.evaluate(() => {
+          Math.random = () => .5
+          const got = {}, orig = window.setTimeout
+          window.setTimeout = (fn, ms, ...r) => { got.last = ms; return orig(fn, ms, ...r) }
+          for (const f of ['quiet', 'normal', 'lively']) { setBehavior({ idleEnabled: true, idleFrequency: f }); got[f] = got.last }
+          window.setTimeout = orig
+          return { ...got, policy: ['quiet', 'normal', 'lively'].map(f => IdlePolicy.delay(IdlePolicy.normalize({ idleFrequency: f }), .5)) }
+        })
+        assert.deepEqual([delays.quiet, delays.normal, delays.lively], delays.policy, 'the scheduled delay is the idle policy delay for the frequency')
+        assert.deepEqual([delays.quiet, delays.normal, delays.lively], [90000, 45000, 20000], 'quiet / normal / lively intervals')
+        await page.evaluate(() => { setBehavior({ idleEnabled: false }); Math.random = () => 0; idleTick() })
+        await sleep(400)
+        assert.equal(await page.evaluate(() => pose), 'idle', 'idleEnabled false: no small action while waiting on subagents')
+        assert.equal(await minisCount(page), 2)
+        await page.close()
+      }
+      // (3) 自己在读 + 1 个子代理：主角读，1 个小角色，不抽小动作
+      {
+        const page = await boot()
+        await page.evaluate(() => setBehavior({ idleEnabled: true, idleFrequency: 'normal' }))
+        await feed(page, [sess('A', 'reading', 'focused', { subs: [{ id: 'a1', pose: 'running' }] })])
+        await page.waitForFunction(() => Minis.state().length === 1 && pose === 'reading')
+        assert.equal(await page.evaluate(() => aiActivity()), 'work')
+        await page.evaluate(() => { Math.random = () => 0; idleTick() })
+        await sleep(400)
+        assert.equal(await page.evaluate(() => pose), 'reading', 'her own work pose is played and no small action interrupts it')
+        assert.equal(await minisCount(page), 1)
+        // 工作姿态换成「思考」（子代理还在跑）：改播待机；子代理收工、她又在思考：回到思考
+        await feed(page, [sess('A', 'thinking', 'focused', { subs: [{ id: 'a1', pose: 'running' }] })])
+        await waitPose(page, 'idle')
+        await feed(page, [sess('A', 'thinking', 'focused', { subs: [] })])
+        await waitPose(page, 'thinking')
+        await page.close()
+      }
+      // (4) 派活、没有子代理数据：待机，不播派活（8 段另验不同焦点数据下的播放记录）；(5) 没有示意卡片
+      {
+        const page = await boot()
+        await feed(page, [sess('A', 'delegating', 'focused')])
+        await waitPose(page, 'idle')
+        await sleep(500)
+        assert.equal(await page.evaluate(() => aiActivity()), null)
+        assert.equal(await demoCount(page), 0, 'delegating without subagents: no demo cards')
+        await page.close()
+      }
     }
 
     // ---- 5. 7 个子代理：6 个小角色（左 3 右 3）+「+1」；每个有自己的 <video>；位置不压主角和别的小角色 ----
@@ -304,7 +409,7 @@ function manifest() {
       assert.equal(await page.evaluate(() => document.querySelectorAll('#cardrow .scard').length), 4)
       await feed(page, [sess('A', 'thinking', 'blurred'), sess('B', 'searching', 'focused', { subs: [{ id: 'b1', pose: 'running' }] }), ...['C', 'D', 'E', 'F', 'G'].map(s => sess(s, 'running', 'blurred'))])
       await page.waitForFunction(() => focusView.sid === 'B' && Minis.state().length === 1 && Minis.state()[0].id === 'b1' && focusView.order.includes('A') && !focusView.order.includes('B') && !focusView.cards.has('B'), null, { timeout: 5000 })
-      await waitPose(page, 'busy')
+      await waitPose(page, 'searching')
       await page.close()
     }
 
@@ -334,11 +439,11 @@ function manifest() {
 
     // ---- 8. 没有任何会话报告过焦点（focus 全是 unknown 或没有这个字段）：当前会话 = 最近有动静的那个，小角色、小卡片和焦点模式一样 ----
     {
-      // (a) 刚开的一个会话还没切过窗口就派活：主角演忙碌，3 个子代理是 3 个小角色
+      // (a) 刚开的一个会话还没切过窗口就派活：主角待机，3 个子代理是 3 个小角色
       const one = await boot()
       await feed(one, [sess('A', 'delegating', 'unknown', { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }, { id: 'a3', pose: 'running' }] })])
       await one.waitForFunction(() => focusView.on && focusView.sid === 'A' && Minis.state().length === 3 && document.querySelectorAll('.mini').length === 3, null, { timeout: 8000 })
-      await waitPose(one, 'busy')
+      await waitPose(one, 'idle')
       assert.equal(await one.evaluate(() => !!multi), false, 'one unknown-focus session is not legacy multi mode')
       await one.close()
       // (b) 两个会话都是 unknown（B 连 focus 字段都没有）：看最近有动静的 B，它的子代理是小角色，较早的 A 在干活就是小卡片
@@ -363,12 +468,13 @@ function manifest() {
       const noPaiHuo = async (p, why) => {
         await sleep(1500)
         assert.deepEqual(await p.evaluate(() => window.plays.filter(u => u.includes('派活'))), [], `${why}: the 派活 clip must never be played`)
-        assert.equal(await mainClip(p), '忙碌-左右看', `${why}: the main character plays the busy clip`)
+        assert.equal(await p.evaluate(() => pose), 'idle', `${why}: the main character idles`)
+        assert.ok(!(await mainClip(p)).includes('忙碌'), `${why}: the busy clip is not played`)
       }
       const single = await boot()
       await recordPlays(single)
       await single.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))   // 没有 subagents 字段、没有 focus 字段
-      await waitPose(single, 'busy')
+      await waitPose(single, 'idle')
       assert.equal(await single.evaluate(() => [focusView.on, Minis.state().length].join()), 'false,0', 'without any session there are no minis')
       await noPaiHuo(single, 'delegating without focus and subagents')
       await single.close()
@@ -377,14 +483,14 @@ function manifest() {
       await recordPlays(unknown)
       await feed(unknown, [sess('A', 'delegating', 'unknown')])
       await unknown.evaluate(() => applyCharState('claude', { sid: 'A', pose: 'delegating', event: 'PreToolUse', tool: 'Task', ts: Date.now() / 1000 }))   // 外壳照旧从 claude-state.json 交来这一条
-      await waitPose(unknown, 'busy')
+      await waitPose(unknown, 'idle')
       await noPaiHuo(unknown, 'delegating with unknown focus and no subagents')
       await unknown.close()
       // 有焦点数据、subagents 字段晚一步才到：不先播派活
       const late = await boot()
       await recordPlays(late)
       await feed(late, [sess('A', 'delegating', 'focused')])
-      await waitPose(late, 'busy')
+      await waitPose(late, 'idle')
       await sleep(800)
       await feed(late, [sess('A', 'delegating', 'focused', { subs: [{ id: 'x1', pose: 'reading' }] })])
       await late.waitForFunction(() => Minis.state().length === 1)
@@ -394,12 +500,12 @@ function manifest() {
       assert.deepEqual(fs.readdirSync(dir).filter(f => /^delegating[-.]/.test(f)), [], 'no static delegating sprite: the action menu lists poses from sprite file names too')
     }
 
-    // ---- 8b. 焦点模式把主角压成 busy 时不摆示意卡片（#cards 里的 demoCards），只有真的其他会话才在 #cardrow 出小卡片 ----
+    // ---- 8b. 焦点模式下不摆示意卡片（#cards 里的 demoCards），只有真的其他会话才在 #cardrow 出小卡片 ----
     {
       const demoCount = page => page.evaluate(() => document.querySelectorAll('#cards > .scard').length)
       const withSubs = await boot()
       await feed(withSubs, [sess('A', 'delegating', 'focused', { subs: [{ id: 'a1', pose: 'reading' }, { id: 'a2', pose: 'writing' }] })])
-      await waitPose(withSubs, 'busy')
+      await waitPose(withSubs, 'idle')
       await withSubs.waitForFunction(() => Minis.state().length === 2)
       await sleep(500)
       assert.equal(await demoCount(withSubs), 0, 'one delegating session with 2 subagents: no demo cards')
@@ -407,7 +513,7 @@ function manifest() {
       await withSubs.close()
       const noSubs = await boot()
       await feed(noSubs, [sess('A', 'delegating', 'focused')])
-      await waitPose(noSubs, 'busy')
+      await waitPose(noSubs, 'idle')
       await sleep(500)
       assert.equal(await demoCount(noSubs), 0, 'one delegating session without subagents: no demo cards')
       await noSubs.close()
@@ -422,6 +528,6 @@ function manifest() {
     // ---- 9. 截图：有焦点数据、4 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-4minis-2cards.png', 'minis-7.png', 'mockup-compare-2.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     assert.deepEqual(errors, [])
-    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, busy instead of delegating, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
+    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, idle (with random small actions) instead of delegating while only waiting on subagents, own work pose with subagents, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

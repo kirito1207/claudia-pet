@@ -759,8 +759,8 @@ function renderQuota() {
 }
 // 临时动作（打招呼、开心、被摸头……）演完回到哪：AI 还在干活 / 等你回答就回到那个样子，
 // 不然一条要跑好几分钟的命令中途她演了个招呼，之后一直没有新事件，就会站着不动
-function restPose() {
-  if (aiActivity()) { const p = charState[charId].pose; return p === 'listening' ? 'thinking' : p }
+function restPose(shown = pose) {   // shown：当前画面上的姿态；子代理出现 / 收工换姿态时传 null（画面上的待机是等子代理播的，不是被兜底送回去的）
+  if (aiActivity(shown)) { const p = charState[charId].pose; return p === 'listening' ? 'thinking' : p }
   return 'idle'   // 额度低不再常驻「累了」（2026-11-25 用户定）：累了改成闲置随机动作，见 tiredFirst
 }
 // 这个角色有没有某个姿态的专属立绘
@@ -786,9 +786,11 @@ function clipLines() {
 function show(p, urgent) {
   if (farewellLine !== null) return   // 正在道别：Claude 的工作事件先不打断
   if (p === 'idle') p = restPose()   // Claude 发来「闲着」时也要看额度：快用完了就是累的样子
+  const asked = p
   p = focusMainPose(p)
   const wait = shownAt + DWELL - Date.now()
   clearTimeout(pending)
+  if (p === 'idle' && asked !== 'idle' && idleActionPlaying()) return
   if (!urgent && wait > 0) { pending = characterTimeout(() => show(p, true), wait); return }
   // 正在演离场动作（醒过来、收起零食……）：演完再换；又来了新状态就改成换到新的那个
   if (exiting) { exiting.next = () => show(p, true); return }
@@ -1404,15 +1406,20 @@ function endMulti() {
 // 没有任何会话时 focusView.on 是 false。
 const FOCUS_DEBOUNCE = 500
 const FOCUS_CARDS = 4
-const FOCUS_BUSY_FROM = new Set(['idle', 'listening', 'thinking', 'reading', 'writing', 'searching', 'running', 'delegating'])   // 有子代理在跑时主角改播「忙碌」的姿态
 const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), minis: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
-// 主角的姿态：派活（原片里自带两个固定的小布偶）永远改播「忙碌」，不看有没有焦点数据、有没有子代理（子代理的数据晚一步到，不能先播一下派活原片）；
-// 焦点模式下有子代理小角色时，其他工作姿态也改播「忙碌」；没有忙碌动画就照旧
-function focusMainPose(p) {
-  if (!p || !anim('busy')) return p
-  if (p === 'delegating' || (focusView.minis && FOCUS_BUSY_FROM.has(p))) return 'busy'
-  return p
+// 主角只在等子代理：当前会话自己的姿态是派活，或是思考而且有子代理在跑（子代理的数据晚一步到，派活不看有没有子代理）。
+// 这时她自己没做事：aiActivity 不算干活，播待机、照常抽随机小动作（间隔、开关、频率都是闲置设置的），子代理小角色站在两侧；
+// 她自己在读、写、搜、跑命令时照演那个工作姿态，小角色照常显示。焦点模式每秒刷新 lastActive，有会话时她不会睡着
+function waitingOnSubagents() {
+  const p = charState[charId]?.pose
+  return p === 'delegating' || (focusView.on && focusView.minis && p === 'thinking')
 }
+// 派活（原片里自带两个固定的小布偶）永远改播待机；等子代理时的思考也是待机
+function focusMainPose(p) {
+  return p === 'delegating' || (p === 'thinking' && waitingOnSubagents()) ? 'idle' : p
+}
+// 正在演的随机小动作 / 走路：演完自己回待机，等子代理时来的思考 / 派活事件不打断它
+const idleActionPlaying = () => !!(transientMs(pose) || walking)
 // 同一个事件的去重：只看姿态和事件，不看 ts（插件每次焦点变化也会刷新 ts，不能当成新事件重演）
 const focusKey = s => `${s.pose}:${s.event || ''}`
 // 外壳从 claude-state.json 交来的状态：只收当前会话写的；和会话文件里同一个事件只演一次（claude-state 多带 after，要补上）
@@ -1446,13 +1453,13 @@ function refreshFocus() {
   lastActive = Date.now()
   const sid = r.sid, e = sid ? map[sid] : null, kind = e ? sessionKind(e, nowS) : null
   const switched = sid !== focusView.sid
-  const hadMinis = focusView.minis
+  const wasWaiting = waitingOnSubagents()
   focusView.sid = sid
   const subs = normalizeSubagents(e?.subagents)
   focusView.minis = subs.length > 0
   Minis.sync(subs)
   focusDrive(sid, e, kind, switched, nowS)
-  if (hadMinis !== focusView.minis && !switched && (pose === 'busy' || FOCUS_BUSY_FROM.has(pose))) show(restPose(), true)
+  if (wasWaiting !== waitingOnSubagents() && !switched) handBack()
   focusCards(map, sid, nowS)
   return true
 }
@@ -1486,10 +1493,16 @@ function startFocus() {
 }
 function endFocus() {
   clearTimeout(focusView.timer)
+  const wasWaiting = waitingOnSubagents()
   focusView.on = false; focusView.sid = null; focusView.driven = null; focusView.minis = false
   Minis.clear()
   focusCards({}, null, 0)
-  if (pose === 'busy') show(restPose(), true)
+  if (wasWaiting && !waitingOnSubagents()) handBack()
+}
+// 子代理出现 / 收工：主角在待机和手上的活之间换过去（正在演的小动作不打断，演完自己回待机）
+function handBack() {
+  const back = restPose(null)
+  if (back !== pose && !(back === 'idle' && idleActionPlaying())) show(back, true)
 }
 // 其他在干活 / 等你回答的会话：小卡片横排在头顶上方，先来的在前
 function focusCards(map, sid, nowS) {
@@ -1759,10 +1772,11 @@ function resumeWork() {
   shownAt = Date.now()
 }
 // AI 现在在干嘛：'asking'（等你回答）/ 'work'（干活）/ null（闲着）。看 AI 写来的最新状态，太久没动静的不算
-function aiActivity() {
+function aiActivity(shown = pose) {
   const s = charState[charId]
   if (!s?.pose || Date.now() / 1000 - (s.ts || 0) > STUCK_AFTER / 1000) return null
-  if (pose === 'idle' || pose === 'sleeping' || pose === 'tired') return null   // 卡住的状态被兜底送回待机了
+  if (waitingOnSubagents()) return null   // 只是在等子代理：她自己没做事，随机小动作照常抽
+  if (shown === 'idle' || shown === 'sleeping' || shown === 'tired') return null   // 卡住的状态被兜底送回待机了
   if (s.pose === 'asking') return 'asking'
   return NOT_WORKING.has(s.pose) ? null : 'work'
 }

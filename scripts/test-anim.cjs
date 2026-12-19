@@ -114,17 +114,16 @@ function manifest() {
       Math.random = rand; quota[charId] = saved
       return r }), ['idle', true, true, false, 'hum', false, 'hum,tired'], 'tired is an idle action: one in three when 5h or weekly quota is at or below 15%, an ordinary pick otherwise, and never a resting pose')
     assert.equal(await page.evaluate(() => transientMs('tired') >= 6000 && anim('tired').frames), 100, 'tired plays its 100 frames (15 fps) once')
-    // 派活（2026-12-19 用户定）：主角不再播派活原片（两个固定小人），setPose / show / 菜单点播的 delegating 一律换成忙碌
-    await page.evaluate(() => setPose('delegating', true))
-    await page.waitForFunction(() => pose === 'busy' && sheet?.img && sheet.to === 81)
+    // 派活（2026-12-19 用户定）：主角不播派活原片（两个固定小人），setPose / show / 菜单点播的 delegating 一律换成待机
     assert.deepEqual(await page.evaluate(() => {
-      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('idle', true); shownAt = 0
-      const r = []
-      show('delegating', true); r.push(pose, decodeURIComponent(sheet.url).includes('忙碌-左右看'))
-      setPose('idle', true); showNow('delegating'); r.push(pose, decodeURIComponent(sheet.url).includes('派活'))
+      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('reading', true); shownAt = 0
+      const r = [], played = () => decodeURIComponent(sheet?.url || '').includes('派活')
+      setPose('delegating', true); r.push(pose, played())
+      setPose('reading', true); show('delegating', true); r.push(pose, played())
+      setPose('reading', true); showNow('delegating'); r.push(pose, played())
       cancelExit(); clearTimeout(pending)
       return r
-    }), ['busy', true, 'busy', false], 'delegating from Claude or the menu plays the busy clip, never the 派活 clip')
+    }), ['idle', false, 'idle', false, 'idle', false], 'delegating from Claude or the menu plays idle, never the 派活 clip')
     await page.evaluate(() => setPose('asking', true))
     await page.waitForFunction(() => pose === 'asking' && sheet?.img && sheet.to === 59)
     assert.deepEqual(await page.evaluate(() => {
