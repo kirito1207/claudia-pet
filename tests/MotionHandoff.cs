@@ -116,6 +116,33 @@ namespace Claudia
             Console.WriteLine("PASS: appearance settings are accepted by key and type, saved, reloaded and handed to the settings page");
         }
 
+        /// <summary>文字大小显示 100% = 实际 1.4 倍：旧版 settings.json（没有 textScaleV）存的是实际倍数，读的时候换成显示值；新存的夹在 0.5–1.2</summary>
+        public static void TestTextScale()
+        {
+            Func<string, object, double> read = (version, size) =>
+            {
+                Store.Settings = new Dictionary<string, object> { ["textSize"] = size };
+                if (version != null) Store.Settings["textScaleV"] = int.Parse(version);
+                return TextScale;
+            };
+            Check(read(null, 1.4) == 1.0, "A legacy 140% did not become 100%: " + read(null, 1.4));
+            Check(read(null, 1.0) == 0.71, "A legacy 100% did not become 71%: " + read(null, 1.0));
+            Check(read(null, 1.6) == 1.14 && read(null, 0.6) == 0.5, "Legacy range ends were not converted and clamped: " + read(null, 1.6) + ", " + read(null, 0.6));
+            Check(read(null, 3.0) == 1 && read(null, "x") == 1, "A bad legacy value was not 100%");
+            Check(read("2", 1.2) == 1.2 && read("2", 0.5) == 0.5 && read("2", 1.0) == 1.0, "A new-format value was changed");
+            Check(read("2", 1.4) == 1 && read("2", 0.4) == 1, "An out-of-range new-format value was not 100%");
+            Store.Settings = new Dictionary<string, object>();
+            Check(TextScale == 1, "No stored text size was not 100%");
+            foreach (var (sent, kept) in new[] { (9.0, 1.2), (0.1, 0.5), (1.0, 1.0), (0.837, 0.84) })
+            {
+                StoreTextScale(sent);
+                Check((double)Store.Settings["textSize"] == kept && TextScale == kept, "Sent text size " + sent + " was stored as " + Store.Settings["textSize"]);
+                Check(Store.Settings["textScaleV"] is int version && version == 2 && !TextLinked, "A stored text size was not marked new-format and unlocked");
+            }
+            Store.Settings = new Dictionary<string, object>();
+            Console.WriteLine("PASS: text size shows 50%-120% (1.4x actual): legacy files convert 1.4 to 100%, new values are clamped and marked");
+        }
+
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
     static class MotionHandoffRunner
@@ -558,7 +585,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '..')
 const dir = path.join(root, 'characters/claude')
 const url = f => pathToFileURL(f).href
 const TextSize = require(path.join(root, 'web/text-size.js'))
-const BASE = TextSize.layout(1, 1)   // 默认画布（外壳按它设窗口），测试页的视口就是它
+const BASE = TextSize.layout(1, 1)   // 页面自己不调 setSizes（k = 1）时的画布，测试页的视口就是它
 const previewDir = process.env.MINIS_PREVIEW_DIR || path.join(os.tmpdir(), 'claudia-minis-preview')
 fs.mkdirSync(previewDir, { recursive: true })
 
@@ -308,15 +308,15 @@ function manifest() {
       await page.close()
     }
 
-    // ---- 7b. 气泡和小卡片行：文字大小 0.6–1.6 下，三行的气泡都不碰小卡片行、也不出画布顶 ----
+    // ---- 7b. 气泡和小卡片行：文字大小显示 50%–120%（实际 0.7–1.68 倍）下，三行的气泡都不碰小卡片行、也不出画布顶 ----
     {
       const page = await boot()
       await feed(page, [sess('A', 'thinking', 'focused'), sess('B', 'writing', 'blurred')])
       await page.waitForFunction(() => document.querySelectorAll('#cardrow .scard.on').length === 1, null, { timeout: 8000 })
-      for (const k of [0.6, 1, 1.3, 1.6]) {
-        const L = TextSize.layout(1, k)
+      for (const shown of [0.5, 0.7, 1, 1.2]) {   // 设置里显示的文字大小；k = 1.4 × 它
+        const L = TextSize.layout(1, TextSize.effectiveText(1, shown, false)), k = L.k
         await page.setViewportSize({ width: L.w, height: L.h })   // 视口 = 画布，页面不缩放
-        await page.evaluate(k => { setSizes(1, k, false); say('Reading the files first, then running the tests again to check that the layout holds') }, k)
+        await page.evaluate(shown => { setSizes(1, shown, false); say('Reading the files first, then running the tests again to check that the layout holds') }, shown)
         await sleep(900)   // 小卡片的缩放过渡 .35 秒
         const r = await page.evaluate(() => {
           const b = $('bubble').getBoundingClientRect(), cs = getComputedStyle($('bubble')), k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k'))
@@ -324,10 +324,10 @@ function manifest() {
           const lines = (b.height - 2 * (parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth))) / (parseFloat(cs.fontSize) * 1.35)
           return { k, top: b.top, bottom: b.bottom, cardTop, lines, innerHeight }
         })
-        assert.equal(Math.round(r.lines), 3, `the test bubble must be 3 lines at text size ${k}: ${r.lines}`)
+        assert.equal(Math.round(r.lines), 3, `the test bubble must be 3 lines at text size ${shown} (k ${k}): ${r.lines}`)
         assert.ok(r.innerHeight === L.h && r.k === k, `canvas ${L.h} and --k ${k}: ${JSON.stringify(r)}`)
-        assert.ok(r.bottom + 2 <= r.cardTop, `text size ${k}: the bubble bottom ${r.bottom.toFixed(1)} must stay clear of the card row top ${r.cardTop.toFixed(1)}`)
-        assert.ok(r.top >= 0, `text size ${k}: the bubble must stay inside the canvas top: ${r.top.toFixed(1)}`)
+        assert.ok(r.bottom + 2 <= r.cardTop, `text size ${shown} (k ${k}): the bubble bottom ${r.bottom.toFixed(1)} must stay clear of the card row top ${r.cardTop.toFixed(1)}`)
+        assert.ok(r.top >= 0, `text size ${shown} (k ${k}): the bubble must stay inside the canvas top: ${r.top.toFixed(1)}`)
       }
       await page.close()
     }

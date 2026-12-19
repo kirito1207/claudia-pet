@@ -71,8 +71,7 @@ namespace Claudia
                             Store.Settings["size"] = v; Store.SaveSettingsSoon(); ApplySizes(v);
                             return;
                         case "textSize":   // 单独调文字：同时记为解锁
-                            Store.Settings["textSize"] = Math.Min(1.6, Math.Max(0.6, Math.Round(Convert.ToDouble(value) * 100) / 100));
-                            Store.Settings["textLinked"] = false; Store.SaveSettingsSoon(); ApplySizes();
+                            StoreTextScale(value); Store.SaveSettingsSoon(); ApplySizes();
                             return;   // 同上；解锁状态这一页自己已经改了
                         case "textLinked": Store.Settings["textLinked"] = !(value is bool lb) || lb; Store.SaveSettings(); ApplySizes(); break;
                         case "showName": Store.Settings["showName"] = on; Store.SaveSettings(); Js($"setShowName({(on ? "true" : "false")})"); break;

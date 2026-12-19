@@ -6,6 +6,19 @@ const { pathToFileURL } = require('url');
 const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
 const Appearance = require('../web/appearance.js');
+const TextSize = require('../web/text-size.js');
+// 文字大小显示 100% = 实际 1.4 倍（web/text-size.js）：默认（锁着、人物 100%）k = 1.4；显示值夹在 0.5–1.2；锁着时显示的是人物大小
+assert.equal(TextSize.TEXT_BASE, 1.4);
+assert.equal(TextSize.layout(1, TextSize.effectiveText(1, 1, true)).k, 1.4);
+assert.equal(TextSize.layout(1.6, TextSize.effectiveText(1.6, 1, true)).k, 1.4, 'locked text follows the character at any size');
+assert.equal(TextSize.effectiveText(1, 1, false), 1.4);
+assert.equal(TextSize.effectiveText(1, undefined, false), 1.4, 'no stored text size is 100%');
+assert.equal(TextSize.effectiveText(1, 1.2, false), 1.4 * 1.2);
+assert.equal(TextSize.effectiveText(1, 9, false), 1.4 * 1.2, 'shown text size is clamped to 120%');
+assert.equal(TextSize.effectiveText(1, 0.1, false), 1.4 * 0.5, 'shown text size is clamped to 50%');
+assert.equal(TextSize.effectiveText(1, 'x', false), 1.4, 'garbage is 100%');
+assert.deepEqual([TextSize.shownText(1.3, 0.8, true), TextSize.shownText(1.3, 0.8, false)], [1.3, 0.8]);
+assert.deepEqual(TextSize.layout(1, 1.4), { k: 1.4, w: 524, h: 441, foot: 87 }, 'the default canvas');
 // 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
 assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
 assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
@@ -124,6 +137,18 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await haloSwitch.isChecked(), true);
     await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
     assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
+    // 文字大小：滑块 50%–120%；锁着显示人物大小；点锁解开后文字大小等于当前人物大小（实际大小不变）
+    await page.evaluate(s => setState({ ...s, quotaStyle: undefined }), state);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').min, $('textSize').max, $('textSizeVal').textContent]), ['0.5', '1.2', '100%']);
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 1.2 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '120%');
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 0.5 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '50%');
+    await page.evaluate(s => setState({ ...s, size: 0.8 }), state);
+    await sent();
+    await page.locator('#textLink').click();
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textSize', value: 0.8 }], 'unlocking keeps the text where it is: shown value = character size');
+    await page.evaluate(s => setState(s), state);
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.key === 'idleFrequency' && m.value === 'lively')));
@@ -312,6 +337,9 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     await page.evaluate(() => setAppearance({ nameText: 'blue', bubbleTextOpacity: 3 }));
     assert.deepEqual(await textLook(), textToday, 'invalid values fall back to the default');
     await page.evaluate(() => setAppearance({}));
+    // setSizes：默认（锁着、显示 100%）按 1.4 倍排版，外壳按它设窗口
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1, true)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 524, h: 441, foot: 87 }, '1.4']);
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1.2, false)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 524, h: 382 + Math.round(147 * (1.4 * 1.2 - 1)), foot: Math.round(62 * 1.4 * 1.2) }, String(1.4 * 1.2)]);
     assert.equal(await page.evaluate(() => typeof setTucked), 'undefined');
     assert.deepEqual(errors, []);
     console.log('PASS: settings layout, quota isolation, motion clarity and real browser rAF horizontal fling');

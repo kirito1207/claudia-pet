@@ -48,6 +48,25 @@ def _appearance_accepts(key, value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+TEXT_BASE = 1.4   # 文字大小显示 100% 实际是这么多倍（同 web/text-size.js 的 TEXT_BASE）；textSize 存的是显示值，范围 0.5–1.2
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _shown_text_scale(settings):
+    """文字大小的显示值。没有 textScaleV 的 settings.json 是旧版写的，textSize 存的是实际倍数（0.6–1.6）：
+    除以 TEXT_BASE 取两位小数、夹进 0.5–1.2（1.4 → 1.0）；这个值下次存文字大小时随 textScaleV 一起换成新的"""
+    v = settings.get("textSize")
+    if not _is_number(v):
+        return 1.0
+    version = settings.get("textScaleV")
+    if _is_number(version) and version >= 2:
+        return float(v) if 0.5 <= v <= 1.2 else 1.0
+    return _clamp(round(v / TEXT_BASE, 2), 0.5, 1.2) if 0.6 <= v <= 1.6 else 1.0
+
+
 def _clamp(v, lo, hi):
     return max(lo, min(v, hi))
 
@@ -1250,8 +1269,7 @@ class Pet:
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.6 <= v <= 1.6 else 1.0
 
     def text_scale(self):
-        v = store.settings.get("textSize")
-        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.6 <= v <= 1.6 else 1.0
+        return _shown_text_scale(store.settings)
 
     def text_linked(self):
         return store.settings.get("textLinked") is not False
@@ -1633,7 +1651,8 @@ class Pet:
                 self.apply_sizes(v)
                 return
             elif key == "textSize":
-                store.settings["textSize"] = _clamp(round(float(value) * 100) / 100, 0.6, 1.6)
+                store.settings["textSize"] = _clamp(round(float(value) * 100) / 100, 0.5, 1.2)
+                store.settings["textScaleV"] = 2
                 store.settings["textLinked"] = False
                 store.save_settings_soon()
                 self.apply_sizes()
