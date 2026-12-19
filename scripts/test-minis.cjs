@@ -9,6 +9,8 @@ const assert = require('assert/strict')
 const root = path.resolve(__dirname, '..')
 const dir = path.join(root, 'characters/claude')
 const url = f => pathToFileURL(f).href
+const TextSize = require(path.join(root, 'web/text-size.js'))
+const BASE = TextSize.layout(1, 1)   // 默认画布（外壳按它设窗口），测试页的视口就是它
 const previewDir = process.env.MINIS_PREVIEW_DIR || path.join(os.tmpdir(), 'claudia-minis-preview')
 fs.mkdirSync(previewDir, { recursive: true })
 
@@ -24,8 +26,8 @@ function manifest() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   const errors = []
   const sleep = ms => new Promise(r => setTimeout(r, ms))
-  const boot = async (opts = {}) => {
-    const page = await browser.newPage({ viewport: { width: 380, height: 382 }, ...opts })
+  const boot = async (opts = {}, b = browser) => {
+    const page = await b.newPage({ viewport: { width: BASE.w, height: BASE.h }, ...opts })
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: msg => window.messages.push(msg) } } })
     await page.goto(url(path.join(root, 'web/index.html')))
@@ -53,16 +55,47 @@ function manifest() {
     const mainS = body.offsetHeight * 638 / 640 / c.charH   // 主角每个原片像素画多大（sheet-player 的 S）
     const bodyL = stage.left + body.offsetLeft, bodyT = stage.top + body.offsetTop
     return {
-      mainFeet: bodyT + body.offsetHeight,
+      mainFeet: bodyT + body.offsetHeight, mainS, mainCx: bodyL + body.offsetWidth / 2,
       bakedMiniH: baked * mainS,
       head: { l: bodyL + body.offsetWidth * .25, r: bodyL + body.offsetWidth * .75, t: bodyT, b: bodyT + body.offsetHeight * .35 },
       minis: [...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(), S = r.width / c.w
-        return { l: r.left + (c.centerX - 119) * S, r: r.left + (c.centerX + 119) * S, t: r.top + (c.feetY - c.charH) * S, b: r.top + c.feetY * S, h: c.charH * S, cx: r.left + c.centerX * S } }),
+        return { l: r.left + (c.centerX - 119) * S, r: r.left + (c.centerX + 119) * S, t: r.top + (c.feetY - c.charH) * S, b: r.top + c.feetY * S, h: c.charH * S, cx: r.left + c.centerX * S, S } }),
       cards: [...document.querySelectorAll('#cardrow .scard')].map(box),
       more: box($('minimore')), vw: innerWidth,
     }
   }, BAKED_MINI_H)
   const overlap = (a, b) => !(a.r <= b.l || a.l >= b.r || a.b <= b.t || a.t >= b.b)
+  // 每个姿态的片子里，看得见的像素（透明度 ≥ ALPHA_VISIBLE，含零星的光点）离中线 SHEET.centerX 最远伸出多少（原片像素）：
+  // 逐帧解码、画到 canvas 上读回，范围和小角色播放的一样（anim() 的 from..to）。canvas 读回要求视频不跨源，所以单开一个允许读本地文件的浏览器
+  const ALPHA_VISIBLE = 32
+  const measureReach = async poses => {
+    const mb = await chromium.launch({ channel: 'msedge', headless: true, args: ['--allow-file-access-from-files'] })
+    try {
+      const page = await boot({}, mb)
+      return await page.evaluate(async ({ poses, thr }) => {
+        const cv = document.createElement('canvas'); cv.width = SHEET.w; cv.height = SHEET.h
+        const ctx = cv.getContext('2d', { willReadFrequently: true }), out = {}
+        for (const p of poses) {
+          const a = anim(p), from = a.from || 0, to = a.to ?? (a.frames ?? SHEET.frames) - 1, fps = a.fps || SHEET.fps
+          const src = await new Promise(res => loadVideo(a.urls[0], res, () => res(null)))
+          const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = src
+          await new Promise(res => v.addEventListener('loadeddata', res, { once: true }))
+          let left = 0, right = 0
+          for (let f = from; f <= to; f++) {
+            v.currentTime = (f + .02) / fps
+            await new Promise(res => v.addEventListener('seeked', res, { once: true }))
+            ctx.clearRect(0, 0, SHEET.w, SHEET.h); ctx.drawImage(v, 0, 0)
+            const d = ctx.getImageData(0, 0, SHEET.w, SHEET.h).data
+            let l = SHEET.w, r = -1
+            for (let y = 0; y < SHEET.h; y++) for (let x = 0; x < SHEET.w; x++) if (d[(y * SHEET.w + x) * 4 + 3] >= thr) { if (x < l) l = x; if (x > r) r = x }
+            if (r >= 0) { left = Math.max(left, SHEET.centerX - l); right = Math.max(right, r + 1 - SHEET.centerX) }
+          }
+          out[p] = { left, right, frames: to - from + 1 }
+        }
+        return out
+      }, { poses, thr: ALPHA_VISIBLE })
+    } finally { await mb.close() }
+  }
 
   try {
     // ---- 1. 防抖：点到 0.3 秒就切走的不算，停够 0.6 秒的才算；全部失焦保留上一个 ----
@@ -159,6 +192,25 @@ function manifest() {
         assert.ok(Math.abs((xs[1] - xs[0]) - (xs[2] - xs[1])) <= 1, `even spacing within a side: ${xs}`)
       }
       for (const n of g.minis) assert.ok(!overlap(g.more, n), `"+N" must not overlap a mini: ${JSON.stringify(g.more)} vs ${JSON.stringify(n)}`)
+      // 间距：小角色每个姿态的片子里看得见的最远一帧（含光点）互相不碰、不碰主角「忙碌」片子里最远的一帧，都在窗口里
+      const MINI_POSES = ['reading', 'writing', 'searching', 'running', 'thinking', 'asking', 'happy']
+      const reach = await measureReach([...MINI_POSES, 'busy'])
+      const worstL = Math.max(...MINI_POSES.map(p => reach[p].left)), worstR = Math.max(...MINI_POSES.map(p => reach[p].right))
+      console.log(`reach (source px, alpha >= ${ALPHA_VISIBLE}, left/right): ${MINI_POSES.map(p => `${p} ${reach[p].left}/${reach[p].right}`).join(', ')}; main busy ${reach.busy.left}/${reach.busy.right}; worst mini ${worstL}/${worstR}`)
+      const GAP = 4, HEM_GAP = 6
+      const leftSide = g.minis.filter(n => n.cx < g.mainCx).sort((p, q) => p.cx - q.cx), rightSide = g.minis.filter(n => n.cx > g.mainCx).sort((p, q) => p.cx - q.cx)
+      for (const xs of [leftSide, rightSide]) {
+        for (let i = 1; i < xs.length; i++) {
+          const gap = (xs[i].cx - worstL * xs[i].S) - (xs[i - 1].cx + worstR * xs[i - 1].S)   // 里面一个的左边缘 - 外面一个的右边缘（排序后 i 比 i-1 更靠右）
+          assert.ok(gap >= GAP, `adjacent minis' visible silhouettes must stay ${GAP} px apart in every frame: gap ${gap.toFixed(1)} (worst reach left ${worstL}, right ${worstR} source px)`)
+        }
+        for (const n of xs) assert.ok(n.cx - worstL * n.S >= 0 && n.cx + worstR * n.S <= g.vw, `mini silhouette inside the window: cx ${n.cx}, vw ${g.vw}`)
+      }
+      const innerL = leftSide[2], innerR = rightSide[0]
+      const hemL = g.mainCx - reach.busy.left * g.mainS, hemR = g.mainCx + reach.busy.right * g.mainS   // 主角「忙碌」片子最远的一帧
+      const clearL = hemL - (innerL.cx + worstR * innerL.S), clearR = (innerR.cx - worstL * innerR.S) - hemR
+      assert.ok(clearL >= HEM_GAP, `left inner mini must stay ${HEM_GAP} px clear of the main's busy-loop hem: ${clearL.toFixed(1)}`)
+      assert.ok(clearR >= HEM_GAP, `right inner mini must stay ${HEM_GAP} px clear of the main's busy-loop hem: ${clearR.toFixed(1)}`)
       await page.screenshot({ path: path.join(previewDir, 'minis-7.png') })
       // 第 7 个等有位置再补上：一个 done 播完走了，+1 变成小角色
       await feed(page, [sess('A', 'thinking', 'focused', { subs: subs.map((s, i) => i === 0 ? { ...s, done: true } : s) })])
@@ -220,6 +272,30 @@ function manifest() {
       await feed(page, [sess('A', 'thinking', 'blurred'), sess('B', 'searching', 'focused', { subs: [{ id: 'b1', pose: 'running' }] }), ...['C', 'D', 'E', 'F', 'G'].map(s => sess(s, 'running', 'blurred'))])
       await page.waitForFunction(() => focusView.sid === 'B' && Minis.state().length === 1 && Minis.state()[0].id === 'b1' && focusView.order.includes('A') && !focusView.order.includes('B') && !focusView.cards.has('B'), null, { timeout: 5000 })
       await waitPose(page, 'busy')
+      await page.close()
+    }
+
+    // ---- 7b. 气泡和小卡片行：文字大小 0.6–1.6 下，三行的气泡都不碰小卡片行、也不出画布顶 ----
+    {
+      const page = await boot()
+      await feed(page, [sess('A', 'thinking', 'focused'), sess('B', 'writing', 'blurred')])
+      await page.waitForFunction(() => document.querySelectorAll('#cardrow .scard.on').length === 1, null, { timeout: 8000 })
+      for (const k of [0.6, 1, 1.3, 1.6]) {
+        const L = TextSize.layout(1, k)
+        await page.setViewportSize({ width: L.w, height: L.h })   // 视口 = 画布，页面不缩放
+        await page.evaluate(k => { setSizes(1, k, false); say('Reading the files first, then running the tests again to check that the layout holds') }, k)
+        await sleep(900)   // 小卡片的缩放过渡 .35 秒
+        const r = await page.evaluate(() => {
+          const b = $('bubble').getBoundingClientRect(), cs = getComputedStyle($('bubble')), k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k'))
+          const cardTop = Math.min(...[...document.querySelectorAll('#cardrow .scard.on')].map(el => el.getBoundingClientRect().top))
+          const lines = (b.height - 2 * (parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth))) / (parseFloat(cs.fontSize) * 1.35)
+          return { k, top: b.top, bottom: b.bottom, cardTop, lines, innerHeight }
+        })
+        assert.equal(Math.round(r.lines), 3, `the test bubble must be 3 lines at text size ${k}: ${r.lines}`)
+        assert.ok(r.innerHeight === L.h && r.k === k, `canvas ${L.h} and --k ${k}: ${JSON.stringify(r)}`)
+        assert.ok(r.bottom + 2 <= r.cardTop, `text size ${k}: the bubble bottom ${r.bottom.toFixed(1)} must stay clear of the card row top ${r.cardTop.toFixed(1)}`)
+        assert.ok(r.top >= 0, `text size ${k}: the bubble must stay inside the canvas top: ${r.top.toFixed(1)}`)
+      }
       await page.close()
     }
 

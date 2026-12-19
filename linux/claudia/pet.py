@@ -23,7 +23,7 @@ from . import actions, claude, pethub, store, system, update, web, xshape, xwin 
 from .claude_window import ClaudeWindowWatch  # noqa: E402
 from .notices import TaskNoticePolicy, legacy_notice, pending_notices  # noqa: E402
 
-BASE_W, BASE_H = 380, 362   # 380：派活里左边的小人跑到最远时 330 还会被切掉（2026-11-26）；之前 260 → 330 是为了派活的小布偶（2026-11-24）
+BASE_W, BASE_H = 656, 382   # 同 app/src/Pet.cs 的 BaseWidth、BaseHeight：宽 656 给人物两边各三个小角色，高 382 多留 20 给头顶的小卡片（web/text-size.js 的 BASE 同值）
 STAGGER_X = 190
 HOME_OFF_RIGHT = 40
 DEFAULT_OFF_BOTTOM = 100   # 待在 Claude 窗口里：默认离 Claude 窗口右下角多远（同 Windows 版）

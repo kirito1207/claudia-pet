@@ -7,7 +7,10 @@ const Minis = (() => {
   // 舞台里主角每个原片像素画 180.75 × 638/640 ÷ 281 = .6412（sheet-player 的 S），所以小角色 = 95 × .6412 ÷ 281
   const SCALE = .2168, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
   const STAGE_CX = 125, FEET_Y = 231.6   // 舞台（250×241）里主角的中线和脚底（#body 的底边 = 241 × (.211 + .75)）
-  const FIRST_DX = 100, PITCH = 31       // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上
+  // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上。间距按「看得见的像素」留够（透明度 ≥ 32，含零星的光点和光晕），原片像素、中线 SHEET.centerX 左右：
+  // 小角色七种姿态里最远的一帧，往左伸 174（running）、往右伸 154（happy），×SCALE = 37.7 / 33.4；相邻两个 33.4 + 37.7 = 71.1，再留 4 的缝，PITCH 取 76；
+  // 主角「忙碌-左右看」（有小角色时播的）最远的一帧，往左伸 148、往右伸 132，×.6412 = 94.9 / 84.6；最里面一个再隔 6，左排 94.9 + 6 + 33.4 = 134.3，右排 84.6 + 6 + 37.7 = 128.4，FIRST_DX 取 135
+  const FIRST_DX = 135, PITCH = 76
   const minis = new Map(), retired = new Set()
   let tickTimer = 0, extra = 0
 
