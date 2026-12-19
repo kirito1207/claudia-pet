@@ -90,9 +90,9 @@ namespace Claudia
                 return found;
             };
             var withHidden = labels(true);
-            Check(withHidden.Contains("忙碌") && !withHidden.Contains("派活"), "A hidden animation was listed in the action menu: " + string.Join(",", withHidden));
+            Check(withHidden.Contains(Loc.T("menu.action.busy")) && !withHidden.Contains(Loc.T("menu.action.delegating")), "A hidden animation was listed in the action menu: " + string.Join(",", withHidden));
             var withoutHidden = labels(false);
-            Check(withoutHidden.Contains("忙碌") && withoutHidden.Contains("派活"), "The control entry without hidden was not listed: " + string.Join(",", withoutHidden));
+            Check(withoutHidden.Contains(Loc.T("menu.action.busy")) && withoutHidden.Contains(Loc.T("menu.action.delegating")), "The control entry without hidden was not listed: " + string.Join(",", withoutHidden));
             Directory.Delete(dir, true);
             Console.WriteLine("PASS: an animation marked hidden is left out of the right-click action menu, the same entry without it is listed");
         }
@@ -141,6 +141,171 @@ namespace Claudia
             }
             Store.Settings = new Dictionary<string, object>();
             Console.WriteLine("PASS: text size shows 60%-160% (1.4x actual): legacy files convert 1.4 to 100%, new values are clamped and marked");
+        }
+
+        // ---- 界面语言（Loc.cs、web/i18n/*.json）----
+        /// <summary>app.json 的 language：只收 auto / zh-CN / zh-TW / en，别的拒绝且不改；存了能读回来，设置页状态带上 language 和 locale</summary>
+        public static void TestLanguageSetting()
+        {
+            Store.App = new Dictionary<string, object>();
+            foreach (var ok in new[] { "zh-TW", "en", "auto", "zh-CN" })
+            {
+                Check(Store.SetApp("language", ok, out var error) && error == "", "Language " + ok + " was rejected: " + error);
+                Check((string)Store.App["language"] == ok, "Language " + ok + " was not stored");
+            }
+            foreach (var bad in new[] { "fr", "", "EN", "zh-tw", "zh", "true", null })
+            {
+                Check(!Store.SetApp("language", bad, out var error) && error != "", "Language " + (bad ?? "null") + " was accepted");
+                Check((string)Store.App["language"] == "zh-CN", "A rejected language changed the stored one");
+            }
+            Store.SetApp("language", "zh-TW", out _);
+            Store.App = new Dictionary<string, object>(); Store.LoadApp();   // through the file
+            Check((string)Store.App["language"] == "zh-TW", "Language did not survive a save and load");
+            Loc.Reload();
+            Check(Loc.Current == "zh-TW", "Reload did not pick the stored language: " + Loc.Current);
+            var state = new Pet(null).SettingsState();
+            Check((string)state["language"] == "zh-TW" && (string)state["locale"] == "zh-TW", "The settings page state lacks language / locale");
+            Store.App = new Dictionary<string, object>();
+            state = new Pet(null).SettingsState();
+            Check((string)state["language"] == "auto", "A missing language was not reported as auto");
+            Check(!Store.SetApp("noSuchKey", "x", out var unknown) && unknown == Loc.T("err.settingUnknown"), "An unknown key was not rejected with the locale text");
+            Store.App = new Dictionary<string, object>(); Loc.Select("zh-CN");
+            Console.WriteLine("PASS: language is accepted only as auto / zh-CN / zh-TW / en, saved, reloaded and handed to the settings page");
+        }
+
+        public static void TestLocResolve()
+        {
+            var tags = new[] { ("zh-TW", "zh-TW"), ("zh-HK", "zh-TW"), ("zh-MO", "zh-TW"), ("zh-Hant-TW", "zh-TW"), ("zh-Hant", "zh-TW"), ("zh_TW", "zh-TW"), ("zh-CN", "zh-CN"), ("zh-SG", "zh-CN"),
+                ("zh-Hans-CN", "zh-CN"), ("zh", "zh-CN"), ("en-US", "en"), ("ja-JP", "en"), ("de-DE", "en"), ("", "en"), (null, "en") };
+            foreach (var (tag, want) in tags) Check(Loc.ResolveTag(tag) == want, "ResolveTag(" + (tag ?? "null") + ") gave " + Loc.ResolveTag(tag) + ", want " + want);
+            foreach (var (name, want) in new[] { ("zh-TW", "zh-TW"), ("zh-HK", "zh-TW"), ("zh-MO", "zh-TW"), ("zh-CN", "zh-CN"), ("zh-SG", "zh-CN"), ("en-US", "en"), ("ja-JP", "en"), ("de-DE", "en") })
+                Check(Loc.Resolve("auto", new System.Globalization.CultureInfo(name)) == want, "Resolve(auto, " + name + ") gave " + Loc.Resolve("auto", new System.Globalization.CultureInfo(name)));
+            var tw = new System.Globalization.CultureInfo("zh-TW"); var de = new System.Globalization.CultureInfo("de-DE");
+            Check(Loc.Resolve("en", tw) == "en" && Loc.Resolve("zh-CN", tw) == "zh-CN" && Loc.Resolve("zh-TW", de) == "zh-TW", "A valid setting did not win over the system language");
+            foreach (var garbage in new[] { "fr", "", "EN", "zh", "ZH-TW", null }) Check(Loc.Resolve(garbage, tw) == "zh-TW" && Loc.Resolve(garbage, de) == "en", "A garbage setting " + (garbage ?? "null") + " did not fall to the system language");
+            Check(Loc.Resolve("auto", null) == "en", "No culture was not en");
+            Console.WriteLine("PASS: Loc.Resolve maps zh-TW / zh-HK / zh-MO / Hant to zh-TW, other zh to zh-CN, the rest to en; a valid setting wins and garbage falls to the system language");
+        }
+
+        public static void TestLocLookup()
+        {
+            Loc.Define("zh-CN", new Dictionary<string, string> { ["a"] = "甲", ["b"] = "乙 {n} 个 {n} {who}", ["only"] = "只有中文" });
+            Loc.Define("en", new Dictionary<string, string> { ["a"] = "A" });
+            Loc.Select("en");
+            Check(Loc.T("a") == "A", "The chosen locale was not used");
+            Check(Loc.T("only") == "只有中文" && Loc.Has("only"), "A missing key did not fall back to zh-CN");
+            Check(Loc.T("nowhere") == "nowhere" && !Loc.Has("nowhere"), "A key in no table was not shown as the key");
+            Check(Loc.T("b", ("n", 3), ("who", "她")) == "乙 3 个 3 她", "Placeholders were not filled: " + Loc.T("b", ("n", 3), ("who", "她")));
+            Check(Loc.T("b", ("n", 3)) == "乙 3 个 3 {who}", "An unfilled placeholder was not kept");
+            Check(Loc.T("b") == "乙 {n} 个 {n} {who}", "A text without values was changed");
+            Loc.Select("not-a-locale");
+            Check(Loc.Current == "zh-CN", "An unknown locale was not turned into zh-CN");
+            var dir = Path.Combine(Store.Data, "loc-test"); Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "zh-CN.json"), "{\"_todo\": true, \"x\": \"文\", \"list\": [\"a\", \"b\"]}");
+            File.WriteAllText(Path.Combine(dir, "en.json"), "\uFEFF{\"y\": \"Y {n}\"}");
+            Loc.UseDirectory(dir); Loc.Select("en");
+            Check(Loc.T("y", ("n", 2)) == "Y 2" && Loc.T("x") == "文", "Locale files were not read from the given folder");
+            Check(Loc.T("list") == "list" && !Loc.Has("list") && !Loc.Has("_todo"), "A non-text value was taken as text");
+            Loc.UseDirectory(Path.Combine(dir, "missing")); Loc.Select("en");
+            Check(Loc.T("x") == "x", "A missing folder did not leave the key");
+            Loc.UseDirectory(null); Loc.Select("zh-CN");
+            Directory.Delete(dir, true);
+            Check(Loc.T("settings.title", ("app", "x")) != "settings.title", "The installed zh-CN table was not read");
+            Console.WriteLine("PASS: Loc.T falls back to zh-CN then to the key, fills placeholders, reads locale files and ignores non-text values");
+        }
+
+        /// <summary>把安装目录里的 zh-CN 每条文字前面加 ~：看菜单文字是不是真的从语言表来的</summary>
+        static Dictionary<string, string> PseudoTable()
+        {
+            var table = new Dictionary<string, string>();
+            foreach (var kv in Store.ReadJson(Path.Combine(Store.Install, "web", "i18n", "zh-CN.json"))) if (kv.Value is string s) table[kv.Key] = "~" + s;
+            return table;
+        }
+        static List<string> MenuTexts(System.Windows.Forms.ToolStripItemCollection items, List<string> into = null)
+        {
+            into = into ?? new List<string>();
+            foreach (var item in items.OfType<System.Windows.Forms.ToolStripMenuItem>()) { into.Add(item.Text); MenuTexts(item.DropDownItems, into); }
+            return into;
+        }
+
+        /// <summary>右键菜单、托盘菜单、动作菜单的文字都来自语言表：换成伪语言后每一项都跟着变；没有文字的姿态显示它的名字</summary>
+        public static void TestMenuFromLocale(string id)
+        {
+            var dir = Path.Combine(Store.Characters, id);
+            Directory.CreateDirectory(Path.Combine(dir, "anim"));
+            File.WriteAllText(Path.Combine(dir, "anim", "sheet.webm"), "x");
+            File.WriteAllText(Path.Combine(dir, "character.json"), "{\"animations\":{\"busy\":{\"sheets\":[\"sheet\"]},\"delegating\":{\"sheets\":[\"sheet\"]},\"zzz_unknown\":{\"sheets\":[\"sheet\"]}}}");
+            try
+            {
+                Func<List<string>> context = () => { var m = new System.Windows.Forms.ContextMenuStrip(); new Pet(null) { current = id }.FillMenu(m); return MenuTexts(m.Items); };
+                Func<List<string>> tray = () => { var m = new System.Windows.Forms.ContextMenuStrip(); new Pet(null).FillTrayMenu(m); return MenuTexts(m.Items); };
+                Loc.Select("zh-CN");
+                var plain = context().Concat(tray()).ToList();
+                Check(plain.Contains(Loc.T("menu.settings")) && plain.Contains(Loc.T("menu.actions")) && plain.Contains(Loc.T("tray.quitAll")) && plain.Contains(Loc.T("menu.action.busy")), "The zh-CN menu lacks the locale texts: " + string.Join(",", plain));
+                Check(plain.Contains("zzz_unknown") && plain.Contains(Loc.T("menu.group.other")), "A pose without text was not listed under the other group by its id: " + string.Join(",", plain));
+                Loc.Define("pseudo", PseudoTable()); Loc.Select("pseudo");
+                Check(Loc.Current == "pseudo", "The pseudo table was not selected");
+                var shown = context().Concat(tray()).ToList();
+                Check(shown.Count == plain.Count, "The pseudo menu has another shape: " + string.Join(",", shown));
+                foreach (var text in shown) Check(text.StartsWith("~") || text == "zzz_unknown", "A menu text did not come from the locale: " + text);
+                Check(shown.Contains(Loc.T("menu.action.busy")) && shown.Contains(Loc.T("menu.group.work")) && !plain.Contains(Loc.T("menu.action.busy")), "The action and group labels did not change with the locale");
+                Check(shown.Any(t => t.StartsWith("~") && t.Contains("Ctrl+Alt+")), "The hide entry lost its hotkey label");
+            }
+            finally { Loc.Select("zh-CN"); Directory.Delete(dir, true); }
+            Console.WriteLine("PASS: right-click, tray and action menus take every label from the locale table; a pose without text shows its id");
+        }
+
+        /// <summary>代码里用到的每个键都在 zh-CN.json 里；动作分组里的组名、姿态名也都有文字</summary>
+        public static void TestLocKeysExist()
+        {
+            var table = Store.ReadJson(Path.Combine(Store.Install, "web", "i18n", "zh-CN.json"));
+            var root = Store.Install;
+            while (root != null && !Directory.Exists(Path.Combine(root, "app", "src"))) root = Path.GetDirectoryName(root);
+            Check(root != null, "The repository root was not found above " + Store.Install);
+            var literal = new System.Text.RegularExpressions.Regex("Loc\\.T\\(\"([^\"]+)\"");
+            var named = new System.Text.RegularExpressions.Regex("\"((?:menu|tray|notice|dialog|err|hub|integration|update|title|hotkey|cli)\\.\\w+(?:\\.\\w+)*)\"");   // also keys picked by a conditional inside Loc.T
+            var found = new SortedSet<string>();
+            Func<string, bool> isKey = k => !k.EndsWith(".") && !System.Text.RegularExpressions.Regex.IsMatch(k, "\\.(json|pid|log|exe|ico)$");   // "menu.action." is a prefix built up in code, "update.json" is a file name
+            foreach (var file in Directory.GetFiles(Path.Combine(root, "app", "src"), "*.cs"))
+            {
+                var text = File.ReadAllText(file);
+                foreach (System.Text.RegularExpressions.Match m in literal.Matches(text)) if (isKey(m.Groups[1].Value)) found.Add(m.Groups[1].Value);
+                foreach (System.Text.RegularExpressions.Match m in named.Matches(text)) if (isKey(m.Groups[1].Value)) found.Add(m.Groups[1].Value);
+            }
+            Check(found.Count > 50, "Too few keys were found in app/src: " + found.Count);
+            var missing = found.Where(k => !(table.TryGetValue(k, out var v) && v is string s && s != "")).ToList();
+            Check(missing.Count == 0, "Keys used in app/src but not in zh-CN.json: " + string.Join(", ", missing));
+            var groups = Store.Json.DeserializeObject(File.ReadAllText(Path.Combine(Store.Install, "web", "action-groups.json"))) as object[];
+            Check(groups != null && groups.Length > 0, "web/action-groups.json was not read");
+            var lacking = new List<string>();
+            foreach (Dictionary<string, object> g in groups)
+            {
+                if (!table.ContainsKey("menu.group." + g["id"])) lacking.Add("menu.group." + g["id"]);
+                foreach (string pose in (object[])g["actions"]) if (!table.ContainsKey("menu.action." + pose)) lacking.Add("menu.action." + pose);
+            }
+            Check(lacking.Count == 0 && table.ContainsKey("menu.group.other") && table.ContainsKey("menu.actions"), "Menu texts missing in zh-CN.json: " + string.Join(", ", lacking));
+            Console.WriteLine("PASS: all " + found.Count + " keys used in app/src and every action group / pose have a zh-CN text");
+        }
+
+        /// <summary>角色清单带上每种语言的台词表（characters\<id>\lines.<语言>.json），缺哪种跳过哪种</summary>
+        public static void TestLineTables(string id)
+        {
+            Store.LoadSettings();
+            var dir = Path.Combine(Store.Characters, id);
+            Directory.CreateDirectory(dir);
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "character.json"), "{}");
+                File.WriteAllText(Path.Combine(dir, "idle.png"), "x");
+                File.WriteAllText(Path.Combine(dir, "lines.zh-CN.json"), "{\"a\": {\"b\": [\"甲\"]}}");
+                File.WriteAllText(Path.Combine(dir, "lines.en.json"), "\uFEFF{\"a\": \"A\"}");
+                var info = (Dictionary<string, object>)((Dictionary<string, object>)Store.Manifest()["characters"])[id];
+                var tables = (Dictionary<string, object>)info["lineTables"];
+                Check(tables.Count == 2 && tables.ContainsKey("zh-CN") && tables.ContainsKey("en") && !tables.ContainsKey("zh-TW"), "The line tables were not keyed by the files that exist: " + string.Join(",", tables.Keys));
+                Check(((object[])((Dictionary<string, object>)((Dictionary<string, object>)tables["zh-CN"])["a"])["b"])[0] as string == "甲" && (string)((Dictionary<string, object>)tables["en"])["a"] == "A", "A line table was not parsed");
+            }
+            finally { Directory.Delete(dir, true); }
+            Console.WriteLine("PASS: the character manifest carries the line table of each locale that has a file");
         }
 
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -585,7 +750,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
