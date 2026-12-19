@@ -67,17 +67,22 @@ namespace Claudia
             foregroundHook = FollowNative.OnForeground(front =>
             {
                 TrackTerminal(front);   // 点了终端机：记下来；终端机窗口里她还搬进它的窗口，再按下面的守护摆层级
+                handledFront = FollowNative.Presented(front) ? front : IntPtr.Zero;   // 新窗口的前台事件比显示事件早：还没显示出来的不算处理过，FollowTick 接着查（PollForeground）
                 // 桌面模式：前台换了就重摆层级（被别的置顶窗口挤下去时钉回来、不置顶时让到新前台窗口后面、刚进独占全屏时让开）。
                 // 回调在界面线程上（WINEVENT_OUTOFCONTEXT）；新窗口有时激活后才把自己提上来，0.3 秒后再摆一次
                 if (desktopMode) { UpdateDeskLayer(); After(300, UpdateDeskLayer); }
-                guardUntil = Environment.TickCount + 500;
-                if (System.Threading.Interlocked.Exchange(ref guarding, 1) == 1) return;   // 已经在查了，延长时间就行
-                new System.Threading.Thread(GuardLayer) { IsBackground = true, Name = "layer-guard" }.Start();
+                StartGuard();
             });
         }
         IntPtr foregroundHook;
         volatile int guardUntil;
         int guarding;
+        void StartGuard()
+        {
+            guardUntil = Environment.TickCount + 500;
+            if (System.Threading.Interlocked.Exchange(ref guarding, 1) == 1) return;   // 已经在查了，延长时间就行
+            new System.Threading.Thread(GuardLayer) { IsBackground = true, Name = "layer-guard" }.Start();
+        }
         void GuardLayer()
         {
             FollowNative.timeBeginPeriod(1);   // Sleep(1) 真的睡 1 毫秒左右（默认可能 15 毫秒）
@@ -141,9 +146,22 @@ namespace Claudia
                 }
             }
 
+            PollForeground();
             WatchTargetMoves();
             FollowPlace();
             UpdateFollowMark();
+        }
+
+        /// <summary>最后一次处理过的前台窗口（Zero = 没有，或前台事件到时它还没显示出来）</summary>
+        IntPtr handledFront;
+        /// <summary>每 0.1 秒看一眼前台：换了就走 TrackTerminal。新开的终端机窗口，前台事件到时还没显示出来（TerminalOf 不认），点它也不再有事件，只能靠这里补上。
+        /// 只在换了才分类（要开进程查文件名）；还没显示出来的只重查可见和标题，通过了才分类</summary>
+        void PollForeground()
+        {
+            var front = FollowNative.ForegroundWindow();
+            if (front == handledFront || !FollowNative.Presented(front)) return;
+            handledFront = front;
+            TrackTerminal(front);
         }
 
         /// <summary>窗口上贴「我跟着哪个 Claude 窗口」：跟同一个 Claude 的桌宠认得彼此，排成一组（见 ZOrderRule.InClaudeStack）。
@@ -169,10 +187,21 @@ namespace Claudia
             if (FollowHwnd != IntPtr.Zero) Native.GetWindowThreadProcessId(FollowHwnd, out pid);
             if (pid == moveHookPid) return;
             if (moveHook != IntPtr.Zero) { FollowNative.Unhook(moveHook); moveHook = IntPtr.Zero; }
+            if (captureHook != IntPtr.Zero) { FollowNative.Unhook(captureHook); captureHook = IntPtr.Zero; }
             moveHookPid = pid;
             if (pid == 0) return;
             moveHook = FollowNative.OnLocation(pid, h => { if (h == FollowHwnd && !desktopMode) FollowPlace(); });
             if (moveHook == IntPtr.Zero) Store.Log("没能挂上 Claude 窗口的移动通知，仍按 0.1 秒一次跟随");
+            captureHook = FollowNative.OnCaptureEnd(pid, GuardAfterCapture);
+        }
+
+        // 点窗口标题栏的空白处（拖动区）不换前台、不挪窗口：只有鼠标捕获的开始和结束；松手时窗口被提到她上面，等下一次 FollowTick（最多 0.1 秒）才摆回来，
+        // 她会闪一下（2026-12-20 实测 15 次都压住 10–119 毫秒）。所以松手（EVENT_SYSTEM_CAPTUREEND）时也像前台换了那样启动层级守护。
+        // 捕获发生在窗口的子窗口上也算（Claude 是 Chrome 的子窗口），按顶层窗口认
+        IntPtr captureHook;
+        void GuardAfterCapture(IntPtr h)
+        {
+            if (!desktopMode && FollowNative.RootOf(h) == FollowHwnd) StartGuard();
         }
 
         /// <summary>按 Claude 窗口（终端机窗口里是最后点过的终端机）现在的位置把她摆好：定时检查和窗口挪动时都走这里</summary>
@@ -449,6 +478,13 @@ namespace Claudia
                 };
                 return SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, locationProc, pid, 0, 0x0000 | 0x0002);
             }
+            static WinEventProc captureProc;      // 同上
+            /// <summary>进程 pid 里有窗口松开了鼠标捕获就调 a(那个窗口)（EVENT_SYSTEM_CAPTUREEND）</summary>
+            public static IntPtr OnCaptureEnd(uint pid, Action<IntPtr> a)
+            {
+                captureProc = (_, __, h, ___, ____, _____, ______) => { try { a(h); } catch (Exception e) { Store.Log("鼠标捕获结束处理出错: " + e.Message); } };
+                return SetWinEventHook(0x0009, 0x0009, IntPtr.Zero, captureProc, pid, 0, 0x0000 | 0x0002);
+            }
             [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
             public static void Unhook(IntPtr hook) { try { UnhookWinEvent(hook); } catch { } }
             [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
@@ -498,13 +534,24 @@ namespace Claudia
                 Native.GetWindowThreadProcessId(h, out var now);
                 return now == pid;
             }
-            /// <summary>h 的顶层窗口是终端机就给出它，不是就 IntPtr.Zero。要看得见、有标题、不是工具窗口（同 FindClaudeMain：挡掉空白的阴影窗口和弹出的小窗）</summary>
-            public static IntPtr TerminalOf(IntPtr h)
+            /// <summary>h 的顶层窗口（h 为空给 IntPtr.Zero）</summary>
+            public static IntPtr RootOf(IntPtr h)
             {
                 if (h == IntPtr.Zero) return IntPtr.Zero;
                 var top = GetAncestor(h, 2);   // GA_ROOT
-                if (top == IntPtr.Zero) top = h;
-                if (!Native.IsWindowVisible(top) || GetWindowTextLength(top) == 0 || (Native.GetWindowLong(top, -20) & 0x80) != 0) return IntPtr.Zero;   // 0x80 = WS_EX_TOOLWINDOW
+                return top == IntPtr.Zero ? h : top;
+            }
+            /// <summary>h 的顶层窗口已经显示出来、有标题了（新窗口先成为前台、过一会儿才显示）</summary>
+            public static bool Presented(IntPtr h)
+            {
+                var top = RootOf(h);
+                return top != IntPtr.Zero && Native.IsWindowVisible(top) && GetWindowTextLength(top) != 0;
+            }
+            /// <summary>h 的顶层窗口是终端机就给出它，不是就 IntPtr.Zero。要看得见、有标题、不是工具窗口（同 FindClaudeMain：挡掉空白的阴影窗口和弹出的小窗）</summary>
+            public static IntPtr TerminalOf(IntPtr h)
+            {
+                var top = RootOf(h);
+                if (top == IntPtr.Zero || !Presented(top) || (Native.GetWindowLong(top, -20) & 0x80) != 0) return IntPtr.Zero;   // 0x80 = WS_EX_TOOLWINDOW
                 var exe = ExeOfWindow(top);
                 return exe != null && TerminalExes.Contains(exe) ? top : IntPtr.Zero;
             }
