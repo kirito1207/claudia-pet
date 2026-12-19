@@ -1,5 +1,7 @@
 // Loads plugin/hooks/register.ts (or the file given as argv[2]) with a fake engine `$` and checks the state files it writes:
 // the focus field, the per-subagent poses, their removal timers, that the main pose is left alone,
+// that the engine's agent list ($.agent.list) decides whether a subagent entry is alive, done or gone, and that without a usable list
+// an entry with a tool call in flight stays while an idle one leaves after 120 s,
 // that a subagent step or focus change during a busy main turn reaches next(e) without waiting for a write, that queued writes land in call order,
 // and that the cleanup timer only runs while subagent entries exist and stops at session.end.
 const assert = require('assert/strict');
@@ -168,6 +170,46 @@ Date.now = () => clock;
   await send('session.end', {}); assert.equal(liveTimers(), 0);
   await send('session.end', {});   // no timer left: still fine
 
+  // engine agent list decides: reconcile every 2 s against $.agent.list()
+  const statuses = {};   // agentId -> status the fake list reports; an id missing here is absent from the list
+  let listCalls = 0;
+  $.agent = { list: async () => { listCalls++; return Object.entries(statuses).map(([id, status]) => ({ id, status })); } };
+  await send('session.start', {});
+  statuses['live-1'] = 'running'; statuses['wait-1'] = 'waiting'; statuses['done-1'] = 'running'; statuses['dead-1'] = 'running';
+  for (const id of ['live-1', 'wait-1', 'done-1', 'dead-1', 'gone-1']) await send('tool.call', { tool: 'Read', agentId: id });
+  assert.equal(liveTimers(), 1);
+  statuses['done-1'] = 'completed'; statuses['dead-1'] = 'killed';   // gone-1 was never in the list
+  await advance(2);
+  assert.ok(listCalls >= 1, 'agent list never polled');
+  assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking', 'done-1:happy:done', 'dead-1:happy:done'], 'completed / killed not done, or absent entry kept');
+  await advance(3); assert.ok(subs().includes('done-1:happy:done'), 'done entry left before 5 s');
+  await advance(4); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking'], 'done entries not removed after DONE_SHOWN_S');
+  await advance(600); assert.deepEqual(subs(), ['live-1:thinking', 'wait-1:thinking'], 'running agent with no events for 10 minutes was removed');
+  statuses['live-1'] = 'failed'; delete statuses['wait-1'];
+  await advance(2); assert.deepEqual(subs(), ['live-1:happy:done'], 'failed not done, or absent running entry kept');
+  await advance(6); assert.deepEqual(subs(), []);
+  assert.equal(liveTimers(), 0, 'cleanup timer still ticks after the last entry left');
+
+  // no usable list (list() throws, or no $.agent): an entry with a tool call in flight stays, an idle one leaves after 120 s
+  const withoutList = async label => {
+    await send('session.start', {});
+    let release; const gate = new Promise(r => { release = r; });
+    const slow = handlers['tool.call']($, { tool: 'Bash', agentId: 'busy-tool' }, async e => { await gate; return { ...e, isError: false }; });
+    await send('tool.call', { tool: 'Read', agentId: 'idle-one' });
+    await advance(300);
+    assert.deepEqual(subs(), ['busy-tool:running'], `${label}: in-flight entry removed, or idle entry kept`);
+    release(); await slow; await flush();
+    assert.deepEqual(subs(), ['busy-tool:thinking'], `${label}: finished tool not back to thinking`);
+    await advance(110); assert.deepEqual(subs(), ['busy-tool:thinking'], `${label}: entry removed before 120 s idle`);
+    await advance(15); assert.deepEqual(subs(), [], `${label}: idle entry kept past 120 s`);
+    assert.equal(liveTimers(), 0);
+  };
+  $.agent = { list: async () => { throw Error('list failed'); } };
+  await withoutList('list() throws');
+  delete $.agent;
+  await withoutList('no $.agent');
+  await send('session.end', {});
+
   Date.now = realNow;
-  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries and idle entries expire, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist');
+  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries expire, the engine agent list decides alive / done / gone, without it in-flight entries stay and idle ones leave after 120 s, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });
