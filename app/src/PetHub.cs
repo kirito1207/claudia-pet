@@ -134,7 +134,7 @@ namespace Claudia
         public static string S(Dictionary<string, object> m, string k) => m != null && m.TryGetValue(k, out var v) ? v as string : null;
         public static int I(Dictionary<string, object> m, string k) => m.TryGetValue(k, out var v) && v is int n ? n : 0;
         public static Dictionary<string, object> Info(string name, string mode) =>
-            new Dictionary<string, object> { ["name"] = name ?? "", ["mode"] = mode == "desktop" ? "desktop" : "claude" };
+            new Dictionary<string, object> { ["name"] = name ?? "", ["mode"] = Store.NormalizeMode(mode) };
         public static Dictionary<string, object> InfoFromSettings(Dictionary<string, object> s) =>
             Info(s.TryGetValue("names", out var nv) && nv is Dictionary<string, object> names && names.TryGetValue("claude", out var cn) ? cn as string : "",
                 S(s, "mode"));
@@ -521,7 +521,7 @@ namespace Claudia
                     var token = adds.Begin(fresh, reply);   // 报到了才写进名单、才回话
                     // 它连上来报到之前名单就先按要它待的地方显示（不然先显示成默认的 Claude 窗口里，报到后才跳成桌面上）
                     info[fresh] = PetHubNames.Info("", value);
-                    if (!host.HubLaunch(fresh, value == "desktop" ? "desktop" : "claude", token)) { EndAdd(fresh, token, Loc.T("hub.launchFailed"), reserve: false); return; }
+                    if (!host.HubLaunch(fresh, Store.NormalizeMode(value), token)) { EndAdd(fresh, token, Loc.T("hub.launchFailed"), reserve: false); return; }
                     BroadcastRoster();
                     // 这一次等不到它报到：只去掉这一次（同一个编号后来又加了一次，那是另一次，不碰）
                     host.Later(AddWaitMs, () => { if (!closed) EndAdd(fresh, token, Loc.T("hub.addTimeout")); });

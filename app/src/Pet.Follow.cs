@@ -13,12 +13,20 @@ namespace Claudia
         // 「独立运行」（Store.Standalone）时不退出：看不到 Claude 窗口就先待在桌面上，Claude 窗口出来了再回去（CheckRunMode）。
         // 位置按「离 Claude 窗口右下角多远」记：Claude 窗口挪动、改大小，她跟着走；拖到窗口外松手会被推回窗口里。
         // 找 Claude 主窗口时只认有标题的 Chrome_WidgetWin_1：Process.MainWindowHandle 有时会拿到 Claude 留下的空白阴影窗口（SysShadow）。
+        // 「终端机窗口里」（mode = "terminal"）照同一套摆法，只是跟的窗口换成最后点过的终端机（常见终端机和 VS Code，见 FollowNative.TerminalExes）：
+        // 点哪个终端机就搬进哪个；最后点的那个关了、最小化、在别的虚拟桌面、或者一个都没点过，就像 Claude 最小化时一样藏起来；
+        // 不看 Claude 在不在，Claude 没开也不退出。所有终端机共用一组离右下角的距离，单独记在 settings 的 followTerminal，和 follow 分开。
+        // 下面注释和 shownInClaude、lastClaude、PlaceAbove 的 claude 参数说的「Claude 窗口」，终端机窗口里时指最后点过的终端机
         const int DefaultOffRight = 40, DefaultOffBottom = 100;
         static int HomeOffRight => DefaultOffRight + PetIndex * StaggerX;   // 多开的几只默认往左错开
         int offRight = HomeOffRight, offBottom = DefaultOffBottom;
         Native.RECT? lastClaude;
         bool shownInClaude, dragging;
         IntPtr claudeHwnd = IntPtr.Zero;
+        volatile bool terminalMode;      // 待在终端机窗口里（desktopMode 为假时才有意义）
+        IntPtr terminalHwnd = IntPtr.Zero;   // 最后点过的终端机窗口
+        /// <summary>现在跟的窗口：终端机窗口里是最后点过的终端机，不然是 Claude</summary>
+        IntPtr FollowHwnd => terminalMode ? terminalHwnd : claudeHwnd;
         HashSet<uint> claudePids = new HashSet<uint>();
         DateTime pidsAt = DateTime.MinValue, claudeSeenAt = DateTime.MinValue;
         DateTime followSince = DateTime.UtcNow;
@@ -29,7 +37,7 @@ namespace Claudia
             || !Native.IsWindowVisible(claudeHwnd) && !FollowNative.IsIconic(claudeHwnd);
 
         /// <summary>该待在哪：选了桌面就桌面；独立运行时，选了 Claude 窗口但现在看不到 Claude，先待在桌面上（不改存着的设置）</summary>
-        bool WantDesktop() => OnDesktop || Store.Standalone && ClaudeAway();
+        bool WantDesktop() => OnDesktop || !OnTerminal && Store.Standalone && ClaudeAway();
 
         /// <summary>每秒一次：运行方式被别的那只或设置页改了、Claude 开了或关了，就换地方</summary>
         void CheckRunMode()
@@ -43,8 +51,7 @@ namespace Claudia
                 Store.Log(standalone ? "运行方式：独立运行" : "运行方式：跟着 Claude");
                 PushSettings();
             }
-            var desk = WantDesktop();
-            if (desk != desktopMode) SwitchArea(desk);
+            SwitchArea(WantArea());
         }
 
         void StartFollow()
@@ -55,8 +62,9 @@ namespace Claudia
             // 前台换了不一定马上提：Claude 是在激活之后才把自己提到最上面的（实测前台事件到时它还没动）。
             // 所以前台一换，接下来 0.5 秒由后台线程每 1 毫秒查一次，被压住就摆回去：按界面线程每帧查（16 毫秒一次）实测仍压住 10–30 毫秒。
             // 后台线程只调 Windows 的窗口函数，摆位置用 SWP_ASYNCWINDOWPOS（不等界面线程处理完）；平时不跑，只在切换窗口后跑 0.5 秒
-            foregroundHook = FollowNative.OnForeground(() =>
+            foregroundHook = FollowNative.OnForeground(front =>
             {
+                if (terminalMode) FollowTerminal(front);   // 点了终端机：她搬进它的窗口，再按下面的守护摆层级
                 // 桌面模式：前台换了就重摆层级（被别的置顶窗口挤下去时钉回来、不置顶时让到新前台窗口后面、刚进独占全屏时让开）。
                 // 回调在界面线程上（WINEVENT_OUTOFCONTEXT）；新窗口有时激活后才把自己提上来，0.3 秒后再摆一次
                 if (desktopMode) { UpdateDeskLayer(); After(300, UpdateDeskLayer); }
@@ -75,7 +83,7 @@ namespace Claudia
             {
                 while (unchecked(Environment.TickCount - guardUntil) <= 0)
                 {
-                    IntPtr pet = hwnd, claude = claudeHwnd;
+                    IntPtr pet = hwnd, claude = FollowHwnd;
                     if (shownInClaude && !concealed && !desktopMode && pet != IntPtr.Zero && claude != IntPtr.Zero) FollowNative.PlaceAbove(pet, claude, true);
                     System.Threading.Thread.Sleep(1);
                 }
@@ -84,13 +92,15 @@ namespace Claudia
             finally { FollowNative.timeEndPeriod(1); System.Threading.Interlocked.Exchange(ref guarding, 0); }
         }
 
-        /// <summary>读上次拖到的位置（离 Claude 右下角多远）。窗口第一次摆进 Claude（PlaceInClaude）之前就要读，不然启动时按默认位置摆</summary>
-        bool offsetsLoaded;
+        /// <summary>读上次拖到的位置（离 Claude 或终端机右下角多远）。窗口第一次摆进去（PlaceInTarget）之前就要读，不然启动时按默认位置摆；换了地方（Claude / 终端机）就按那边的重读</summary>
+        string FollowKey => terminalMode ? "followTerminal" : "follow";
+        string offsetsFor;
         void LoadFollowOffsets()
         {
-            if (offsetsLoaded) return;
-            offsetsLoaded = true;
-            if (Store.Settings.TryGetValue("follow", out var f) && f is Dictionary<string, object> d)
+            if (offsetsFor == FollowKey) return;
+            offsetsFor = FollowKey;
+            offRight = HomeOffRight; offBottom = DefaultOffBottom;
+            if (Store.Settings.TryGetValue(FollowKey, out var f) && f is Dictionary<string, object> d)
             {
                 if (d.TryGetValue("right", out var r)) offRight = Convert.ToInt32(r);
                 if (d.TryGetValue("bottom", out var b)) offBottom = Convert.ToInt32(b);
@@ -106,24 +116,30 @@ namespace Claudia
             if ((now - pidsAt).TotalSeconds >= 1 && !dragging && !flying)
             {
                 pidsAt = now;
-                claudePids = FollowNative.ClaudeAppPids();
-                claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
+                if (!terminalMode)   // 终端机窗口里不看 Claude
+                {
+                    claudePids = FollowNative.ClaudeAppPids();
+                    claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
+                }
                 CheckRunMode();
             }
-            if (claudePids.Count > 0) claudeSeenAt = now;
-            else if (!Store.Standalone)   // 独立运行：Claude 关了也不走
+            if (!terminalMode)   // 终端机窗口里 Claude 没开也不退出
             {
-                // 开着时看不到 Claude 了：等 2 秒确认是真的关了（更新重启也算关），再退出；从一开始就没看到 Claude，等 30 秒
-                var never = claudeSeenAt == DateTime.MinValue;
-                if ((now - (never ? followSince : claudeSeenAt)).TotalSeconds > (never ? 30 : 2))
+                if (claudePids.Count > 0) claudeSeenAt = now;
+                else if (!Store.Standalone)   // 独立运行：Claude 关了也不走
                 {
-                    Store.Log(never ? "没找到 Claude 桌面端，" + Store.AppName + " 退出" : "Claude 关了，" + Store.AppName + " 跟着退出");
-                    Quit();
-                    return;
+                    // 开着时看不到 Claude 了：等 2 秒确认是真的关了（更新重启也算关），再退出；从一开始就没看到 Claude，等 30 秒
+                    var never = claudeSeenAt == DateTime.MinValue;
+                    if ((now - (never ? followSince : claudeSeenAt)).TotalSeconds > (never ? 30 : 2))
+                    {
+                        Store.Log(never ? "没找到 Claude 桌面端，" + Store.AppName + " 退出" : "Claude 关了，" + Store.AppName + " 跟着退出");
+                        Quit();
+                        return;
+                    }
                 }
             }
 
-            WatchClaudeMoves();
+            WatchTargetMoves();
             FollowPlace();
             UpdateFollowMark();
         }
@@ -134,7 +150,7 @@ namespace Claudia
         void UpdateFollowMark()
         {
             if (hwnd == IntPtr.Zero) return;
-            var want = shownInClaude && !concealed && !desktopMode ? claudeHwnd : IntPtr.Zero;
+            var want = shownInClaude && !concealed && !desktopMode ? FollowHwnd : IntPtr.Zero;
             if (want == markedFor) return;
             markedFor = want;
             FollowNative.Mark(hwnd, want);
@@ -142,29 +158,29 @@ namespace Claudia
 
         // Claude 窗口被拖动、改大小时，系统每挪一下就发一次「位置变了」。原来只靠每 0.1 秒查一次，
         // 她是一格一格跳着跟的（2026-11-10 用户说窗口跟随「一卡一卡」）。现在一收到通知就摆。
-        // 只挂在 Claude 主窗口所在的进程上：挂全系统的话连鼠标移动都会报。0.1 秒一次的检查照旧，兜住漏掉的情况
+        // 只挂在 Claude 主窗口（终端机窗口里是最后点过的终端机）所在的进程上：挂全系统的话连鼠标移动都会报。0.1 秒一次的检查照旧，兜住漏掉的情况
         IntPtr moveHook;
         uint moveHookPid;
-        void WatchClaudeMoves()
+        void WatchTargetMoves()
         {
             uint pid = 0;
-            if (claudeHwnd != IntPtr.Zero) Native.GetWindowThreadProcessId(claudeHwnd, out pid);
+            if (FollowHwnd != IntPtr.Zero) Native.GetWindowThreadProcessId(FollowHwnd, out pid);
             if (pid == moveHookPid) return;
             if (moveHook != IntPtr.Zero) { FollowNative.Unhook(moveHook); moveHook = IntPtr.Zero; }
             moveHookPid = pid;
             if (pid == 0) return;
-            moveHook = FollowNative.OnLocation(pid, h => { if (h == claudeHwnd && !desktopMode) FollowPlace(); });
+            moveHook = FollowNative.OnLocation(pid, h => { if (h == FollowHwnd && !desktopMode) FollowPlace(); });
             if (moveHook == IntPtr.Zero) Store.Log("没能挂上 Claude 窗口的移动通知，仍按 0.1 秒一次跟随");
         }
 
-        /// <summary>按 Claude 窗口现在的位置把她摆好：定时检查和 Claude 窗口挪动时都走这里</summary>
+        /// <summary>按 Claude 窗口（终端机窗口里是最后点过的终端机）现在的位置把她摆好：定时检查和窗口挪动时都走这里</summary>
         void FollowPlace()
         {
             if (hwnd == IntPtr.Zero) return;
             if (desktopMode) { DesktopPlace(); return; }
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top;
-            if (!ClaudeRect(out var c))
+            if (!TargetRect(out var c))
             {
                 StopMotion(false);
                 if (shownInClaude || pr.Left > -5000) { Native.MoveTo(hwnd, -10000, -10000); shownInClaude = false; UpdatePageHidden(); }
@@ -184,47 +200,69 @@ namespace Claudia
             if (!wasShown) UpdatePageHidden();
             // 藏起来时不排层级：窗口只是全透明，系统仍当它看得见，几只一起藏着时会互相当成「别的窗口」来回插队
             // （2026-11-27 Codex 复审）。藏着时看不见也点不到，不用排；出来后下一次照常排
-            if (!concealed) FollowNative.PlaceAbove(hwnd, claudeHwnd);
+            if (!concealed) FollowNative.PlaceAbove(hwnd, FollowHwnd);
         }
 
         static bool Same(Native.RECT a, Native.RECT b) => a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
 
-        /// <summary>Claude 主窗口在屏幕上、没最小化时给出它的范围（不含系统画的阴影）</summary>
-        bool ClaudeRect(out Native.RECT r)
+        /// <summary>Claude 主窗口（终端机窗口里是最后点过的终端机）在屏幕上、没最小化时给出它的范围（不含系统画的阴影）；
+        /// 终端机在别的虚拟桌面（被 DWM 藏起来了）也算看不见</summary>
+        bool TargetRect(out Native.RECT r)
         {
             r = default;
-            if (claudeHwnd == IntPtr.Zero || !Native.IsWindowVisible(claudeHwnd) || FollowNative.IsIconic(claudeHwnd)) return false;
-            if (FollowNative.DwmGetWindowAttribute(claudeHwnd, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0) return r.Right > r.Left;
-            return Native.GetWindowRect(claudeHwnd, out r) && r.Right > r.Left;
+            var h = FollowHwnd;
+            if (h == IntPtr.Zero || !Native.IsWindowVisible(h) || FollowNative.IsIconic(h) || terminalMode && FullscreenNative.Cloaked(h)) return false;
+            if (FollowNative.DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0) return r.Right > r.Left;
+            return Native.GetWindowRect(h, out r) && r.Right > r.Left;
         }
 
-        /// <summary>启动时 / 回到默认位置：窗口一出来就直接摆进 Claude 窗口（找不到 Claude 就先放屏幕外），不先在别处闪一下</summary>
-        void PlaceInClaude()
+        /// <summary>启动时 / 回到默认位置：窗口一出来就直接摆进 Claude 窗口（找不到 Claude 就先放屏幕外），不先在别处闪一下。
+        /// 终端机窗口里：这一刻的前台窗口是终端机就进它，不是就接着用最后点过的，一个都没有就先放屏幕外</summary>
+        void PlaceInTarget()
         {
             LoadFollowOffsets();
             pidsAt = DateTime.UtcNow;
-            claudePids = FollowNative.ClaudeAppPids();
-            claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
+            if (terminalMode)
+            {
+                var front = FollowNative.TerminalOf(FullscreenNative.GetForegroundWindow());
+                if (front != IntPtr.Zero) terminalHwnd = front;
+            }
+            else
+            {
+                claudePids = FollowNative.ClaudeAppPids();
+                claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
+            }
             PlaceAtOffsets();
         }
 
-        /// <summary>按存着的离右下角多远摆进 claudeHwnd 的窗口（找不到就放屏幕外）</summary>
+        /// <summary>前台换成了 front：它（的顶层窗口）是终端机就成了她要待的那个，马上搬过去；不是终端机就不动，接着待在最后点过的那个里</summary>
+        void FollowTerminal(IntPtr front)
+        {
+            var t = FollowNative.TerminalOf(front);
+            if (t == IntPtr.Zero) return;
+            if (t != terminalHwnd) { terminalHwnd = t; lastClaude = null; }
+            WatchTargetMoves();
+            FollowPlace();
+            UpdateFollowMark();
+        }
+
+        /// <summary>按存着的离右下角多远摆进 FollowHwnd 的窗口（找不到就放屏幕外）</summary>
         void PlaceAtOffsets()
         {
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top;
-            if (!ClaudeRect(out var c)) { Native.MoveTo(hwnd, -10000, -10000); shownInClaude = false; return; }
+            if (!TargetRect(out var c)) { Native.MoveTo(hwnd, -10000, -10000); shownInClaude = false; return; }
             int x = c.Right - w - offRight, y = c.Bottom - h - offBottom;
             if (KnownBodyMargins() != null) ClampToArea(c, w, h, ref x, ref y);   // 存下的位置：本体范围未知时先原样摆，网页报来后由 FollowPlace 夹
             Native.MoveTo(hwnd, x, y);
             lastClaude = c; shownInClaude = true;
-            if (!concealed) FollowNative.PlaceAbove(hwnd, claudeHwnd);
+            if (!concealed) FollowNative.PlaceAbove(hwnd, FollowHwnd);
         }
 
         /// <summary>拖完松手：拖出 Claude 窗口就推回来，并记下离右下角多远（下次启动、Claude 窗口挪了都按这个位置）</summary>
         void SaveFollowOffsets()
         {
-            if (KnownBodyMargins() == null || !ClaudeRect(out var c)) return;   // 本体范围未知时不存：这时的位置是启动时原样摆的，不是拖出来的
+            if (KnownBodyMargins() == null || !TargetRect(out var c)) return;   // 本体范围未知时不存：这时的位置是启动时原样摆的，不是拖出来的
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top;
             int x = pr.Left, y = pr.Top;
@@ -232,7 +270,7 @@ namespace Claudia
             if (x != pr.Left || y != pr.Top) Native.MoveTo(hwnd, x, y);
             offRight = c.Right - (x + w); offBottom = c.Bottom - (y + h);
             lastClaude = c;
-            Store.Settings["follow"] = new Dictionary<string, object> { ["right"] = offRight, ["bottom"] = offBottom };
+            Store.Settings[FollowKey] = new Dictionary<string, object> { ["right"] = offRight, ["bottom"] = offBottom };
             Store.SaveSettingsSoon();   // 缩放动画每一帧都会来，停下再写
         }
 
@@ -240,8 +278,8 @@ namespace Claudia
         {
             if (desktopMode) { Store.Settings.Remove("desk"); Store.SaveSettings(); PlaceOnDesktop(); return; }
             offRight = HomeOffRight; offBottom = DefaultOffBottom;
-            Store.Settings.Remove("follow"); Store.SaveSettings();
-            PlaceInClaude();
+            Store.Settings.Remove(FollowKey); Store.SaveSettings();
+            PlaceInTarget();
         }
 
         // ---------------- 待在桌面上 ----------------
@@ -253,8 +291,8 @@ namespace Claudia
         int deskLayerChecks;
         string lastCoveredBy;
 
-        /// <summary>她能活动的范围：窗口模式是 Claude 窗口，桌面模式是显示器工作区</summary>
-        bool AreaRect(out Native.RECT r) => desktopMode ? FollowNative.WorkArea(hwnd, dragging, out r) : ClaudeRect(out r);
+        /// <summary>她能活动的范围：窗口模式是 Claude 窗口（终端机窗口里是终端机），桌面模式是显示器工作区</summary>
+        bool AreaRect(out Native.RECT r) => desktopMode ? FollowNative.WorkArea(hwnd, dragging, out r) : TargetRect(out r);
 
         // 窗口比人物大（头顶留着气泡，左右给动作留空：子代理小角色会站到人物两边，窗口宽 582）。
         // 碰边、走到边、夹回看得见的地方都按人物本体算，不按窗口边，不然人离屏幕边还空着一截就被弹回来（同 Linux 版 body_margins）。
@@ -287,7 +325,7 @@ namespace Claudia
             y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h)));
         }
 
-        void PlaceHome() { if (desktopMode) PlaceOnDesktop(); else PlaceInClaude(); }
+        void PlaceHome() { if (desktopMode) PlaceOnDesktop(); else PlaceInTarget(); }
 
         /// <summary>分辨率、任务栏位置变了，或者那块屏幕拔掉了：夹回看得见的地方。本体范围未知时不夹（启动时存下的位置等网页报来再夹）</summary>
         void ClampDesktopWindow()
@@ -365,10 +403,10 @@ namespace Claudia
             delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
             [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
             static WinEventProc foregroundProc;   // 留着引用：委托被回收后系统再回调会崩
-            /// <summary>前台窗口换了就调 a（EVENT_SYSTEM_FOREGROUND；WINEVENT_OUTOFCONTEXT，自己进程的不算）</summary>
-            public static IntPtr OnForeground(Action a)
+            /// <summary>前台窗口换了就调 a(换成的那个窗口)（EVENT_SYSTEM_FOREGROUND；WINEVENT_OUTOFCONTEXT，自己进程的不算）</summary>
+            public static IntPtr OnForeground(Action<IntPtr> a)
             {
-                foregroundProc = (_, __, ___, ____, _____, ______, _______) => { try { a(); } catch (Exception e) { Store.Log("前台切换处理出错: " + e.Message); } };
+                foregroundProc = (_, __, h, ____, _____, ______, _______) => { try { a(h); } catch (Exception e) { Store.Log("前台切换处理出错: " + e.Message); } };
                 return SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, foregroundProc, 0, 0, 0x0000 | 0x0002);
             }
             static WinEventProc locationProc;     // 同上，留着引用；同一时间只挂一个
@@ -406,6 +444,31 @@ namespace Claudia
             [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
             [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
             const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+            // ---- 终端机：常见终端机加 VS Code，按进程的可执行文件名认（不是只看窗口类：Code 是 Chrome_WidgetWin_1，和 Claude 同类） ----
+            public static readonly HashSet<string> TerminalExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "WindowsTerminal.exe", "WindowsTerminalPreview.exe", "conhost.exe", "OpenConsole.exe", "wezterm-gui.exe",
+                "alacritty.exe", "mintty.exe", "ConEmu.exe", "ConEmu64.exe", "Code.exe",
+            };
+            /// <summary>窗口所属进程的可执行文件名（测试里换成假的）</summary>
+            public static Func<IntPtr, string> ExeOfWindow = h =>
+            {
+                Native.GetWindowThreadProcessId(h, out var pid);
+                var path = PathOf(pid);
+                return path == null ? null : System.IO.Path.GetFileName(path);
+            };
+            [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+            /// <summary>h 的顶层窗口是终端机就给出它，不是就 IntPtr.Zero。要看得见、有标题、不是工具窗口（同 FindClaudeMain：挡掉空白的阴影窗口和弹出的小窗）</summary>
+            public static IntPtr TerminalOf(IntPtr h)
+            {
+                if (h == IntPtr.Zero) return IntPtr.Zero;
+                var top = GetAncestor(h, 2);   // GA_ROOT
+                if (top == IntPtr.Zero) top = h;
+                if (!Native.IsWindowVisible(top) || GetWindowTextLength(top) == 0 || (Native.GetWindowLong(top, -20) & 0x80) != 0) return IntPtr.Zero;   // 0x80 = WS_EX_TOOLWINDOW
+                var exe = ExeOfWindow(top);
+                return exe != null && TerminalExes.Contains(exe) ? top : IntPtr.Zero;
+            }
 
             static string PathOf(uint pid)
             {

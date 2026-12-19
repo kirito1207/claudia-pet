@@ -269,13 +269,21 @@ def settings_file():
     return pet_dir() / "settings.json"
 
 
+PET_MODES = ("claude", "desktop", "terminal")   # 每只的「待在哪」（settings 的 mode）：Claude 窗口里 / 桌面上 / 终端机窗口里
+
+
+def normalize_mode(mode):
+    """不认识的当 Claude 窗口里（同 Windows 版 Store.NormalizeMode）"""
+    return mode if mode in PET_MODES else "claude"
+
+
 def load_settings():
     global settings
     own = read_json(settings_file())
     if own is None and not is_main():
         # 新来的一只：先照第一只的设置（大小、手感这些），位置、待在哪、名字用自己的
         own = read_json(DATA / "settings.json") or {}
-        for k in ("follow", "desk", "mode", "names"):
+        for k in ("follow", "followTerminal", "desk", "mode", "names"):
             own.pop(k, None)
     settings = own or {}
     if not isinstance(settings.get("names"), dict):

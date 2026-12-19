@@ -3,6 +3,7 @@
 // Wayland 下普通程序读不到别的窗口的位置，桌宠（XWayland 里的一个窗口）自己找不到 Claude；GNOME Shell 是窗口管理器，看得到。
 // 这里盯着 Claude 的主窗口：位置、大小、最小化、在不在当前工作区，以及叠在它上面的那些窗口的范围，
 // 一有变化就在会话总线上广播 io.github.kirito1207.ClaudiaPet.StateChanged(JSON)。桌宠收到后自己挪、自己藏。
+// 「待在终端机窗口里」的桌宠跟的是最后点过（获得焦点）的终端机窗口：同样的字段放在状态的 terminal 里，没点过 / 关了就是 {found: false}。
 // 不改 Claude、不动任何窗口、不拦输入。
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -27,6 +28,21 @@ const CLAUDE_APP_IDS = ['com.anthropic.Claude.desktop', 'claude-desktop.desktop'
 const CLAUDE_CLASSES = ['com.anthropic.Claude', 'claude-desktop', 'Claude'];
 const CLAUDE_EXES = ['claude-desktop'];   // 进程的可执行文件名：类名对不上时的兜底
 const PET_CLASS = 'claudia-pet';
+// 终端机（和 Windows 版 Pet.Follow.cs 的 TerminalExes 对应：常见终端机加 VS Code）：.desktop 的编号、窗口类名、可执行文件名，各自去掉大小写和 .desktop 再比
+const TERMINAL_IDS = [
+    'org.gnome.terminal', 'org.gnome.console', 'org.gnome.ptyxis', 'org.kde.konsole', 'xterm', 'uxterm', 'com.gexperts.tilix',
+    'kitty', 'alacritty', 'org.alacritty.alacritty', 'org.wezfurlong.wezterm', 'foot', 'org.codeberg.dnkl.foot', 'terminator',
+    'xfce4-terminal', 'code', 'com.visualstudio.code', 'code-oss', 'codium', 'com.vscodium.codium',
+];
+const TERMINAL_CLASSES = [
+    'gnome-terminal-server', 'gnome-terminal', 'org.gnome.terminal', 'kgx', 'org.gnome.console', 'org.gnome.ptyxis', 'ptyxis', 'konsole',
+    'xterm', 'uxterm', 'tilix', 'com.gexperts.tilix', 'kitty', 'alacritty', 'org.wezfurlong.wezterm', 'wezterm-gui', 'foot', 'terminator',
+    'xfce4-terminal', 'code', 'code-oss', 'vscodium', 'codium',
+];
+const TERMINAL_EXES = [
+    'gnome-terminal-server', 'kgx', 'ptyxis', 'konsole', 'xterm', 'uxterm', 'tilix', 'kitty', 'alacritty', 'wezterm-gui', 'foot', 'terminator',
+    'xfce4-terminal', 'code', 'code-oss', 'codium',
+];
 // 会把 Claude 盖住的窗口类型（菜单、提示、通知这些一闪而过的不算）
 const COVER_TYPES = new Set([
     Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG,
@@ -43,6 +59,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._windowHandlers = new Map();   // MetaWindow → [信号 id]
         this._last = '';
         this._pending = 0;
+        this._lastTerminal = null;     // 最后点过的终端机窗口（MetaWindow）
 
         this._tracker = Shell.WindowTracker.get_default();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, this);
@@ -77,6 +94,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._dbus?.unexport();
         this._dbus = null;
         this._exeCache = null;
+        this._lastTerminal = null;
         this._tracker = null;
     }
 
@@ -97,8 +115,8 @@ export default class ClaudiaPetExtension extends Extension {
     _watchWindow(w) {
         if (!w || this._windowHandlers.has(w))
             return;
-        // Claude 的位置在拖动时每一帧都在变：马上报，不等空闲（桌宠跟得越紧越好）。别的窗口攒一下再报
-        const now = () => (this._isClaude(w) ? this._emit() : this._queue());
+        // Claude（和最后点过的终端机）的位置在拖动时每一帧都在变：马上报，不等空闲（桌宠跟得越紧越好）。别的窗口攒一下再报
+        const now = () => (this._isClaude(w) || w === this._lastTerminal ? this._emit() : this._queue());
         const ids = [
             w.connect('position-changed', now),
             w.connect('size-changed', now),
@@ -106,6 +124,8 @@ export default class ClaudiaPetExtension extends Extension {
             w.connect('workspace-changed', () => this._queue()),
             w.connect('notify::fullscreen', () => this._queue()),
             w.connect('unmanaged', () => {
+                if (w === this._lastTerminal)
+                    this._lastTerminal = null;
                 const list = this._windowHandlers.get(w);
                 if (list) for (const id of list) w.disconnect(id);
                 this._windowHandlers.delete(w);
@@ -127,6 +147,11 @@ export default class ClaudiaPetExtension extends Extension {
     }
 
     _claudeExe(pid) {
+        return this._exeIn(pid, CLAUDE_EXES);
+    }
+
+    // 进程的可执行文件名在不在 names 里（按 pid 缓存可执行文件名）
+    _exeIn(pid, names) {
         if (!(pid > 0))
             return false;
         this._exeCache ??= new Map();
@@ -135,9 +160,21 @@ export default class ClaudiaPetExtension extends Extension {
             try {
                 exe = GLib.file_read_link(`/proc/${pid}/exe`);
             } catch (_e) {}
-            this._exeCache.set(pid, CLAUDE_EXES.includes(GLib.path_get_basename(exe)));
+            this._exeCache.set(pid, GLib.path_get_basename(exe));
         }
-        return this._exeCache.get(pid);
+        return names.includes(this._exeCache.get(pid));
+    }
+
+    _isTerminal(w) {
+        if (!w || w.is_override_redirect() || w.get_window_type() !== Meta.WindowType.NORMAL)
+            return false;
+        const norm = s => (s || '').toLowerCase().replace(/\.desktop$/, '');
+        const app = this._tracker?.get_window_app(w);
+        if (app && TERMINAL_IDS.includes(norm(app.get_id())))
+            return true;
+        if (TERMINAL_CLASSES.includes(norm(w.get_wm_class())) || TERMINAL_CLASSES.includes(norm(w.get_gtk_application_id())))
+            return true;
+        return this._exeIn(w.get_pid(), TERMINAL_EXES);
     }
 
     _isPet(w) {
@@ -165,6 +202,34 @@ export default class ClaudiaPetExtension extends Extension {
         this._dbus.emit_signal('StateChanged', new GLib.Variant('(s)', [json]));
     }
 
+    // 一个窗口现在的样子：范围、最小化、在不在当前工作区、叠在它上面的窗口的范围（Claude 主窗口和最后点过的终端机都用这个）
+    _describe(w, windows, ws) {
+        const onWorkspace = w.located_on_workspace(ws);
+        const view = {
+            rect: rectOf(w.get_frame_rect()),
+            minimized: w.minimized,
+            onWorkspace,
+            visible: onWorkspace && !w.minimized,
+            fullscreen: w.is_fullscreen(),
+            focused: global.display.focus_window === w,
+            scale: global.display.get_monitor_scale(w.get_monitor()),
+        };
+        // 叠在窗口上面的窗口（桌宠和一闪而过的菜单、提示不算）：桌宠落在这些范围里就藏起来
+        const covers = [];
+        const i = windows.indexOf(w);
+        if (i >= 0) {
+            for (const other of windows.slice(i + 1)) {
+                if (other.minimized || other.is_override_redirect() || this._isPet(other) || !COVER_TYPES.has(other.get_window_type()))
+                    continue;
+                if (!other.get_compositor_private()?.visible)
+                    continue;
+                covers.push(rectOf(other.get_frame_rect()));
+            }
+        }
+        view.covers = covers;
+        return view;
+    }
+
     _state() {
         const ws = global.workspace_manager.get_active_workspace();
         // 当前工作区里（包括所有工作区都显示的）按层叠顺序排好，最下面的在前
@@ -181,29 +246,13 @@ export default class ClaudiaPetExtension extends Extension {
         // 前台窗口全屏时报它的范围（桌面模式「全屏时让开」用；Wayland 原生窗口桌宠那边用 X11 看不到）
         const fw = global.display.focus_window;
         state.focusFullscreen = fw && fw.is_fullscreen() && !fw.minimized && !this._isPet(fw) ? rectOf(fw.get_frame_rect()) : null;
-        if (main) {
-            const onWorkspace = main.located_on_workspace(ws);
-            state.rect = rectOf(main.get_frame_rect());
-            state.minimized = main.minimized;
-            state.onWorkspace = onWorkspace;
-            state.visible = onWorkspace && !main.minimized;
-            state.fullscreen = main.is_fullscreen();
-            state.focused = global.display.focus_window === main;
-            state.scale = global.display.get_monitor_scale(main.get_monitor());
-            // 叠在 Claude 上面的窗口（桌宠和一闪而过的菜单、提示不算）：桌宠落在这些范围里就藏起来
-            const covers = [];
-            const i = windows.indexOf(main);
-            if (i >= 0) {
-                for (const w of windows.slice(i + 1)) {
-                    if (w.minimized || w.is_override_redirect() || this._isPet(w) || !COVER_TYPES.has(w.get_window_type()))
-                        continue;
-                    if (!w.get_compositor_private()?.visible)
-                        continue;
-                    covers.push(rectOf(w.get_frame_rect()));
-                }
-            }
-            state.covers = covers;
-        }
+        if (main)
+            Object.assign(state, this._describe(main, windows, ws));
+        // 最后点过的终端机：前台是终端机就记下它；前台是别的就接着用上一个（关了、从没点过就是 found: false）
+        if (this._isTerminal(fw))
+            this._lastTerminal = fw;
+        const term = this._lastTerminal;
+        state.terminal = term ? {found: true, ...this._describe(term, windows, ws)} : {found: false};
         return JSON.stringify(state);
     }
 }

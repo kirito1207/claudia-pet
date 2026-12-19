@@ -7,6 +7,7 @@
 2026-11-27 界面层从 GTK + WebKitGTK 换成 Qt（PySide6）+ Qt WebEngine：Qt 在 Linux 上跑在 GLib 的事件循环上，
 定时器（GLib.timeout_add）、D-Bus（GNOME 扩展、锁屏）照旧。
 「待在 Claude 窗口里」：Wayland 下桌宠看不到 Claude 的窗口，靠 GNOME Shell 扩展报来位置（claude_window.py）。
+「待在终端机窗口里」同一套摆法，跟的窗口换成最后点过的终端机（扩展一并报来，读法见 window_state.py）。
 扩展没装 / 没启用时一律待在桌面上。
 """
 import math
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget  # noqa:
 from . import actions, claude, i18n, pethub, store, system, update, web, xshape, xwin  # noqa: E402
 from .claude_window import ClaudeWindowWatch  # noqa: E402
 from .notices import TaskNoticePolicy, legacy_notice, pending_notices  # noqa: E402
+from .window_state import overlaps_any, target_view, visible_rect  # noqa: E402
 
 BASE_W, BASE_H = 582, 382   # 同 app/src/Pet.cs 的 BaseWidth、BaseHeight：宽 582 给人物两边各三个小角色，高 382 多留 20 给头顶的小卡片（web/text-size.js 的 BASE 同值）
 STAGGER_X = 190
@@ -132,10 +134,11 @@ class Pet:
         self.concealed = self.session_locked = self.user_hidden = False
         self.shown = False
         self.desktop_mode = True
+        self.terminal_mode = False   # 待在终端机窗口里（desktop_mode 为假时才有意义）
         self.was_standalone = False
         self.claude_pids = set()
         self.claude_watch = None
-        self.last_claude = None      # 上次按哪个 Claude 窗口范围摆的：变了就按离右下角多远重新摆
+        self.last_claude = None      # 上次按哪个 Claude 窗口（终端机窗口里是最后点过的终端机）范围摆的：变了就按离右下角多远重新摆
         self.off_right, self.off_bottom = 0, DEFAULT_OFF_BOTTOM
         self.vis_applied = False
         self.claude_seen_at = None
@@ -180,12 +183,13 @@ class Pet:
         if self.leader_lock is not None:   # 启动时就是负责人：素材由它同步
             store.sync_resources()
         self.was_standalone = store.standalone()
-        self.load_follow_offsets()
         self.claude_watch = ClaudeWindowWatch(self.on_claude_window)
         self.desktop_mode = self.want_desktop()
+        self.terminal_mode = self.want_terminal()
+        self.load_follow_offsets()
         c = store.settings.get("character")
         self.current = c if isinstance(c, str) else "claude"
-        store.log(f"运行方式：{'独立运行' if self.was_standalone else '跟着 Claude'}，{'待在桌面上' if self.desktop_mode else '待在 Claude 窗口里'}（GNOME 扩展{'在' if self.claude_watch.available else '不在'}）")
+        store.log(f"运行方式：{'独立运行' if self.was_standalone else '跟着 Claude'}，{'待在桌面上' if self.desktop_mode else '待在终端机窗口里' if self.terminal_mode else '待在 Claude 窗口里'}（GNOME 扩展{'在' if self.claude_watch.available else '不在'}）")
 
         # 不归窗口管理器管的窗口（X11 override-redirect，Qt 的 X11BypassWindowManagerHint）：GNOME 会把普通窗口推回屏幕里
         # （头顶的透明区伸不出屏幕顶，碰边判定就不对），挪窗口也要先经过它、拖起来慢半拍。这种窗口自己定位置、挪了马上生效，
@@ -602,7 +606,7 @@ class Pet:
         now = time.monotonic()
         if self.claude_pids:
             self.claude_seen_at = now
-        elif not store.standalone():
+        elif not store.standalone() and not self.terminal_mode:   # 终端机窗口里 Claude 没开也不退出
             # 开着时看不到 Claude 了：等 2 秒确认是真的关了，再退出；从一开始就没看到 Claude，等 30 秒
             never = self.claude_seen_at is None
             if now - (self.follow_since if never else self.claude_seen_at) > (30 if never else 2):
@@ -626,15 +630,21 @@ class Pet:
             return True
         if self.on_desktop():
             return True
+        if self.on_terminal():   # 终端机窗口里不看 Claude 在不在
+            return False
         if self.claude_found():
             self.claude_window_seen = True
             return False
         return store.standalone() or not self.claude_window_seen
 
+    def want_terminal(self):
+        return self.on_terminal() and not self.want_desktop()
+
     def check_area(self):
         desk = self.want_desktop()
-        if desk != self.desktop_mode:
-            self.switch_area(desk)
+        term = self.on_terminal() and not desk
+        if desk != self.desktop_mode or term != self.terminal_mode:
+            self.switch_area(desk, term)
 
     def check_run_mode(self):
         s = store.standalone()
@@ -657,16 +667,22 @@ class Pet:
         self.follow_place()
         self.update_yield()
 
-    def switch_area(self, desktop):
+    def switch_area(self, desktop, terminal=False):
         """真正换地方（不改设置）：改了「待在哪」、扩展出现 / 消失、独立运行时 Claude 开了 / 关了"""
         if self.window is None:
-            self.desktop_mode = desktop
+            self.desktop_mode, self.terminal_mode = desktop, terminal
             return
-        self.stop_walk(None)
+        self.stop_walk(None)   # 走路停下时按现在的地方存位置，所以放在改 terminal_mode 之前
         self.stop_motion(False)
-        self.desktop_mode = desktop
+        reload_offsets = terminal != self.terminal_mode   # Claude 和终端机各记各的离右下角多远
+        if self.terminal_mode and not terminal:   # 离开终端机：Claude 没开的话 30 秒后再走，不是马上就走
+            self.follow_since = time.monotonic()
+            self.claude_seen_at = None
+        self.desktop_mode, self.terminal_mode = desktop, terminal
+        if reload_offsets:
+            self.load_follow_offsets()
         self.last_claude = None
-        store.log("换到" + ("桌面上" if desktop else " Claude 窗口里"))
+        store.log("换到" + ("桌面上" if desktop else " 终端机窗口里" if terminal else " Claude 窗口里"))
         if desktop:
             self.place_on_desktop()
             self.set_shown(True)
@@ -685,9 +701,12 @@ class Pet:
     # ================= 跟着 Claude 窗口 =================
     # 照 Windows 版（Pet.Follow.cs）：位置按「离 Claude 窗口右下角多远」记；Claude 窗口挪动、改大小，她跟着走；
     # 拖到窗口外松手会被推回来。Claude 最小化、不在当前工作区、或者她站的地方被别的窗口盖住时藏起来
+    def follow_key(self):
+        return "followTerminal" if self.terminal_mode else "follow"
+
     def load_follow_offsets(self):
         self.off_right, self.off_bottom = self.home_off_right(), DEFAULT_OFF_BOTTOM
-        f = store.settings.get("follow")
+        f = store.settings.get(self.follow_key())
         if isinstance(f, dict):
             try:
                 self.off_right = int(f.get("right", self.off_right))
@@ -695,16 +714,13 @@ class Pet:
             except (TypeError, ValueError):
                 pass
 
-    def claude_rect(self):
-        """Claude 主窗口看得见时它的范围 (left, top, right, bottom)，看不见（没开、最小化、在别的工作区）返回 None"""
-        st = self.claude_watch.state if self.claude_watch else None
-        if not st or not st.get("found") or not st.get("visible"):
-            return None
-        try:
-            x, y, w, h = (int(v) for v in st["rect"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        return (x, y, x + w, y + h) if w > 0 and h > 0 else None
+    def target_view(self):
+        return target_view(self.claude_watch.state if self.claude_watch else None, self.terminal_mode)
+
+    def target_rect(self):
+        """Claude 主窗口（终端机窗口里是最后点过的终端机）看得见时它的范围 (left, top, right, bottom)，
+        看不见（没开、没点过、最小化、关了、在别的工作区）返回 None"""
+        return visible_rect(self.target_view())
 
     def body_rect(self):
         """人物本体在屏幕上的范围（能点到的区域里最大的那块）"""
@@ -719,20 +735,8 @@ class Pet:
         return (self.x + best[0] * z, self.y + best[1] * z, self.x + (best[0] + best[2]) * z, self.y + (best[1] + best[3]) * z)
 
     def covered(self):
-        """她站的地方有没有被叠在 Claude 上面的窗口盖住（盖住一点也算：Wayland 下没法只挡一部分，整只藏起来）"""
-        st = self.claude_watch.state if self.claude_watch else None
-        covers = st.get("covers") if st else None
-        if not covers:
-            return False
-        l, t, r, b = self.body_rect()
-        for c in covers:
-            try:
-                x, y, w, h = (float(v) for v in c)
-            except (TypeError, ValueError):
-                continue
-            if x < r and x + w > l and y < b and y + h > t:
-                return True
-        return False
+        """她站的地方有没有被叠在 Claude 窗口（终端机窗口里是终端机）上面的窗口盖住（盖住一点也算：Wayland 下没法只挡一部分，整只藏起来）"""
+        return overlaps_any(self.target_view(), self.body_rect())
 
     def follow_place(self, initial=False):
         """按 Claude 窗口现在的样子把她摆好：扩展报来新状态、每秒一次都走这里"""
@@ -742,7 +746,7 @@ class Pet:
             if not initial:
                 self.desktop_place()
             return
-        c = self.claude_rect()
+        c = self.target_rect()
         if c is None:
             self.stop_motion(False)
             self.stop_walk(None)
@@ -769,7 +773,7 @@ class Pet:
 
     def save_follow_offsets(self):
         """拖完松手、走完路、改完大小：推回 Claude 窗口里，记下离右下角多远"""
-        c = self.claude_rect()
+        c = self.target_rect()
         if c is None or not self.known_body_margins():   # 本体范围未知时不存：这时的位置是启动时原样摆的，不是拖出来的
             return
         x0, y0, x1, y1 = self.bounds()
@@ -777,7 +781,7 @@ class Pet:
         self.move_to(x, y)
         self.off_right, self.off_bottom = c[2] - (x + self.w), c[3] - (y + self.h)
         self.last_claude = c
-        store.settings["follow"] = {"right": self.off_right, "bottom": self.off_bottom}
+        store.settings[self.follow_key()] = {"right": self.off_right, "bottom": self.off_bottom}
         store.save_settings_soon()   # 缩放动画每一帧都会来，停下再写
 
     # ================= 窗口位置 =================
@@ -798,9 +802,9 @@ class Pet:
         return x, y, x + w, y + h
 
     def area_rect(self):
-        """她能活动的范围：桌面上是显示器工作区，Claude 窗口里是 Claude 窗口"""
+        """她能活动的范围：桌面上是显示器工作区，Claude 窗口里是 Claude 窗口（终端机窗口里是终端机）"""
         if not self.desktop_mode:
-            c = self.claude_rect()
+            c = self.target_rect()
             if c is not None:
                 return c
         return self.work_area(at_pointer=self.dragging)
@@ -970,7 +974,7 @@ class Pet:
             store.save_settings()
             self.place_on_desktop()
         else:
-            store.settings.pop("follow", None)
+            store.settings.pop(self.follow_key(), None)
             store.save_settings()
             self.load_follow_offsets()
             self.last_claude = None
@@ -1073,7 +1077,7 @@ class Pet:
         x0, y0, x1, y1 = self.bounds()
         # follow：范围变了要不要把她一起平移。Claude 窗口里是窗口挪了、她跟着走；桌面上（或 Claude 窗口不在、退回工作区时）
         # 是换了一块显示器，坐标本来就是屏幕绝对像素，平移会让她从屏幕 1 右边拖过去时直接飞到屏幕 2 最右边
-        follow = not self.desktop_mode and self.claude_rect() is not None
+        follow = not self.desktop_mode and self.target_rect() is not None
         return {"id": self.motion_id, "physics": self.physics_config(), "enabled": self.physics_enabled(),
                 "bounds": {"minX": x0, "minY": y0, "maxX": x1, "maxY": y1}, "follow": follow}
 
@@ -1244,7 +1248,7 @@ class Pet:
         if w["x"] >= x1:
             w["x"], edge = x1, True
         self.move_to(w["x"], self.y)
-        c = None if self.desktop_mode else self.claude_rect()
+        c = None if self.desktop_mode else self.target_rect()
         if c is not None:
             self.off_right, self.off_bottom = c[2] - (self.x + self.w), c[3] - (self.y + self.h)
         if edge:
@@ -1766,7 +1770,10 @@ class Pet:
 
     # ================= 多开 =================
     def on_desktop(self):
-        return store.settings.get("mode") == "desktop"
+        return store.normalize_mode(store.settings.get("mode")) == "desktop"
+
+    def on_terminal(self):
+        return store.normalize_mode(store.settings.get("mode")) == "terminal"
 
     @staticmethod
     def pet_index():
@@ -1810,12 +1817,12 @@ class Pet:
         if self.hub:
             self.hub.report()
 
-    def set_mode(self, desktop):
-        if self.on_desktop() == desktop:
+    def set_mode(self, mode):
+        if store.normalize_mode(store.settings.get("mode")) == mode:
             return
-        store.settings["mode"] = "desktop" if desktop else "claude"
+        store.settings["mode"] = mode
         store.save_settings()
-        store.log("改成待在桌面上" if desktop else "改成待在 Claude 窗口里")
+        store.log({"desktop": "改成待在桌面上", "terminal": "改成待在终端机窗口里"}.get(mode, "改成待在 Claude 窗口里"))
         self.check_area()
         if self.hub:
             self.hub.report()
@@ -1824,7 +1831,7 @@ class Pet:
         """设置页「位置与多开」发来的 {cmd: pet, id, action, value}：改自己的名字 / 待在哪直接改，别的都交给负责人"""
         action, value, pid = msg.get("action"), msg.get("value"), msg.get("id")
         if action == "add":
-            self.hub.request("add", value="desktop" if value == "desktop" else "claude")
+            self.hub.request("add", value=store.normalize_mode(value))
         elif action in ("mode", "rename") and pid == store.pet_id:
             self.hub_apply(action, value)
         elif action in ("mode", "rename", "dismiss"):
@@ -1833,11 +1840,11 @@ class Pet:
     # pethub 回调
     def hub_info(self):
         n = store.names().get("claude")
-        return {"name": n if isinstance(n, str) else "", "mode": "desktop" if self.on_desktop() else "claude"}
+        return {"name": n if isinstance(n, str) else "", "mode": store.normalize_mode(store.settings.get("mode"))}
 
     def hub_apply(self, action, value):
         if action == "mode":
-            self.set_mode(value == "desktop")
+            self.set_mode(store.normalize_mode(value))
         elif action == "rename":
             self.rename_self(value if isinstance(value, str) else "")
         elif action == "dismiss":

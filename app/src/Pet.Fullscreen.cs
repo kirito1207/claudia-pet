@@ -146,7 +146,7 @@ namespace Claudia
         /// 最大化的 Edge 也会铺满整块屏（11-26 用户提醒），但它是最大化状态；视频全屏、F11、PPT 放映、无边框游戏都不是</summary>
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
-        static bool Cloaked(IntPtr h) => DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out var v, 4) == 0 && v != 0;
+        public static bool Cloaked(IntPtr h) => DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out var v, 4) == 0 && v != 0;
 
         /// <summary>排查用：层级里排在她上面、看得见、和她有重叠的第一个别人的窗口（类名 + 是否置顶），没有就 null</summary>
         public static string CoveredBy(IntPtr pet)

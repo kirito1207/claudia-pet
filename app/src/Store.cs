@@ -155,6 +155,9 @@ namespace Claudia
         public static bool AppOn(string key) => App.TryGetValue(key, out var v) && v is bool b ? b : key != "clickThrough";
 
         // ---- 设置 ----
+        /// <summary>每只的「待在哪」（settings 的 mode）：Claude 窗口里 / 桌面上 / 终端机窗口里。不认识的当 Claude 窗口里</summary>
+        public static readonly string[] PetModes = { "claude", "desktop", "terminal" };
+        public static string NormalizeMode(string mode) => Array.IndexOf(PetModes, mode) >= 0 ? mode : "claude";
         public static Dictionary<string, object> Settings = new Dictionary<string, object>();
         static string SettingsFile => Path.Combine(PetDir, "settings.json");
         public static void LoadSettings()
@@ -164,7 +167,7 @@ namespace Claudia
             {
                 // 新来的一只：先照第一只的设置（大小、手感这些），位置、待在哪、名字用自己的
                 own = ReadJson(Path.Combine(Data, "settings.json")) ?? new Dictionary<string, object>();
-                foreach (var k in new[] { "follow", "desk", "mode", "names" }) own.Remove(k);
+                foreach (var k in new[] { "follow", "followTerminal", "desk", "mode", "names" }) own.Remove(k);
             }
             Settings = own ?? new Dictionary<string, object>();
             if (!(Settings.TryGetValue("names", out var n) && n is Dictionary<string, object>)) Settings["names"] = new Dictionary<string, object>();

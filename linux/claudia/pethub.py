@@ -228,7 +228,7 @@ def _pet_settings(pid):
 
 
 def _info(name, mode):
-    return {"name": name if isinstance(name, str) else "", "mode": "desktop" if mode == "desktop" else "claude"}
+    return {"name": name if isinstance(name, str) else "", "mode": store.normalize_mode(mode)}
 
 
 def _info_from_settings(s):
@@ -527,7 +527,7 @@ class HubServer:
                     (store.DATA / "pets" / new / "settings.json").unlink()
                 except OSError:
                     pass
-            mode = "desktop" if value == "desktop" else "claude"
+            mode = store.normalize_mode(value)
             token = self.adds.begin(new, reply)   # 报到了才写进名单、才回话
             # 它连上来报到之前名单就先按要它待的地方显示（不然先显示成默认的 Claude 窗口里，报到后才跳成桌面上）
             self.info[new] = _info("", mode)

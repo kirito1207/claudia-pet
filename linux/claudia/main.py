@@ -6,7 +6,7 @@
   claudia-pet --ensure              给 Claude 用：没开就打开（Claude Code 插件、桌面端 MCP 调）
   claudia-pet --mcp                 给 Claude 桌面端用的 MCP 服务（stdio）
   claudia-pet --connect [plugin|mcp|gnome|all] / --disconnect [...]   接入 / 撤销（gnome = 跟着 Claude 窗口的 GNOME 扩展）
-  claudia-pet --pet 2 [--mode desktop|claude]                   多开的那几只，由第一只带起来
+  claudia-pet --pet 2 [--mode desktop|claude|terminal]                   多开的那几只，由第一只带起来
 """
 import faulthandler
 import os
@@ -275,7 +275,7 @@ def main(args):
         if not store.valid_pet_id(pid):
             return 2
         store.pet_id = pid
-        if "--mode" in args and arg_after(args, "--mode") in ("desktop", "claude"):
+        if "--mode" in args and arg_after(args, "--mode") in store.PET_MODES:
             first_mode = arg_after(args, "--mode")
         if "--join" in args:
             store.join_token = arg_after(args, "--join")

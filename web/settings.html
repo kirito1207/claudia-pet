@@ -327,7 +327,7 @@ function renderPets(list, max) {
     const row = document.createElement('div'); row.className = 'item pet-row'; row.dataset.pet = p.id
     row.innerHTML = `<div class="pet-head"><span></span></div>
       <div class="pet-line"><span class="k" data-i18n="settings.pets.rowName"></span><input type="text" maxlength="20" placeholder="claudia" autocomplete="off"><button data-p="rename" data-i18n="settings.pets.rowRename"></button></div>
-      <div class="pet-line"><span class="k" data-i18n="settings.pets.rowStay"></span><div class="seg"><button data-v="claude" data-i18n="settings.pets.rowInClaude"></button><button data-v="desktop" data-i18n="settings.pets.rowOnDesktop"></button></div><button class="push" data-p="dismiss" data-i18n="settings.pets.rowDismiss"></button></div>`
+      <div class="pet-line"><span class="k" data-i18n="settings.pets.rowStay"></span><div class="seg"><button data-v="claude" data-i18n="settings.pets.rowInClaude"></button><button data-v="desktop" data-i18n="settings.pets.rowOnDesktop"></button><button data-v="terminal" data-i18n="settings.pets.rowInTerminal"></button></div><button class="push" data-p="dismiss" data-i18n="settings.pets.rowDismiss"></button></div>`
     I18n.apply(row)
     // 名字只在输入框里出现一次（原来标题里也写一遍，窄的时候折成两行，2026-11-27 重排）
     row.querySelector('.pet-head span').textContent = t('settings.pets.rowTitle', { index: p.index })
@@ -342,10 +342,11 @@ function renderPets(list, max) {
     row.querySelector('[data-p=rename]').onclick = rename
     input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); rename() } }
     for (const b of row.querySelector('.seg').children) {
-      // Linux 版没有 GNOME 扩展时跟不了 Claude 窗口（外壳报 claudeWindow: false）：这个选项先置灰，她都待在桌面上
-      if (b.dataset.v === 'claude' && state?.claudeWindow === false) { b.disabled = true; b.title = t('settings.pets.claudeWindowHint') }
+      // Linux 版没有 GNOME 扩展时跟不了 Claude 窗口、终端机窗口（外壳报 claudeWindow: false）：这两个选项先置灰，她都待在桌面上
+      if (b.dataset.v !== 'desktop' && state?.claudeWindow === false) { b.disabled = true; b.title = t(b.dataset.v === 'terminal' ? 'settings.pets.terminalWindowHint' : 'settings.pets.claudeWindowHint') }
+      else if (b.dataset.v === 'terminal') b.title = t('settings.pets.terminalHint')
       b.classList.toggle('on', b.dataset.v === p.mode || state?.claudeWindow === false && b.dataset.v === 'desktop')
-      b.onclick = () => { if (b.dataset.v !== p.mode) { send('mode', b.dataset.v); toast(t(b.dataset.v === 'desktop' ? 'settings.pets.toastToDesktop' : 'settings.pets.toastToClaude')) } }
+      b.onclick = () => { if (b.dataset.v !== p.mode) { send('mode', b.dataset.v); toast(t({ desktop: 'settings.pets.toastToDesktop', terminal: 'settings.pets.toastToTerminal' }[b.dataset.v] || 'settings.pets.toastToClaude')) } }
     }
     const bye = row.querySelector('[data-p=dismiss]')
     bye.onclick = () => { bye.disabled = true; send('dismiss'); toast(t(p.self ? 'settings.pets.toastLeaveSelf' : 'settings.pets.toastDismissed')) }   // 每只都能送走（2026-11-27 起平级）

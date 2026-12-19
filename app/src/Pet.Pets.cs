@@ -9,26 +9,34 @@ namespace Claudia
 {
     sealed partial class Pet : IPetHubHost
     {
-        // ---------------- 待在哪：Claude 窗口里 / 桌面上 ----------------
+        // ---------------- 待在哪：Claude 窗口里 / 桌面上 / 终端机窗口里 ----------------
         // 照 dsh-pet 的桌面模式：桌面上的那只始终置顶，活动范围是所在显示器的工作区（不进任务栏）；「跟着 Claude」时 Claude 关了一样跟着退出。
-        // 每只各选各的，记在自己的设置里（mode = "desktop" / 没有）。具体怎么摆见 Pet.Follow.cs 的 DesktopPlace
-        static bool OnDesktop => Store.Settings.TryGetValue("mode", out var v) && v as string == "desktop";
+        // 每只各选各的，记在自己的设置里（mode = "claude" / "desktop" / "terminal"，没有 = "claude"）。具体怎么摆见 Pet.Follow.cs 的 DesktopPlace、终端机见 TerminalOf
+        enum Area { Claude, Desktop, Terminal }
+        static string StayMode => Store.NormalizeMode(Store.Settings.TryGetValue("mode", out var v) ? v as string : null);
+        static bool OnDesktop => StayMode == "desktop";
+        static bool OnTerminal => StayMode == "terminal";
+        /// <summary>该待在哪：选了终端机就终端机（不看 Claude 在不在）；不然桌面还是 Claude 窗口见 WantDesktop</summary>
+        Area WantArea() => OnTerminal ? Area.Terminal : WantDesktop() ? Area.Desktop : Area.Claude;
 
-        void SetMode(bool desktop)
+        void SetMode(string mode)
         {
-            if (hwnd == IntPtr.Zero || OnDesktop == desktop) return;
-            Store.Settings["mode"] = desktop ? "desktop" : "claude"; Store.SaveSettings();
-            Store.Log(desktop ? "改成待在桌面上" : "改成待在 Claude 窗口里");
-            SwitchArea(WantDesktop());   // 独立运行、Claude 又没开时，选了 Claude 窗口也先待在桌面上
+            if (hwnd == IntPtr.Zero || StayMode == mode) return;
+            Store.Settings["mode"] = mode; Store.SaveSettings();
+            Store.Log(mode == "desktop" ? "改成待在桌面上" : mode == "terminal" ? "改成待在终端机窗口里" : "改成待在 Claude 窗口里");
+            SwitchArea(WantArea());   // 独立运行、Claude 又没开时，选了 Claude 窗口也先待在桌面上
             hub?.Report();
         }
 
         /// <summary>真正换地方（不改设置）：SetMode 和 CheckRunMode 都走这里</summary>
-        void SwitchArea(bool desktop)
+        void SwitchArea(Area area)
         {
-            if (desktopMode == desktop || hwnd == IntPtr.Zero) return;
+            bool desktop = area == Area.Desktop, terminal = area == Area.Terminal;
+            if (desktopMode == desktop && terminalMode == terminal || hwnd == IntPtr.Zero) return;
             StopWalk(null); StopMotion(false);
-            desktopMode = desktop;
+            // 离开终端机：Claude 的进程名单是旧的，下一次 FollowTick 重新找；Claude 没开的话 30 秒后再走，不是马上就走
+            if (terminalMode && !terminal) { pidsAt = DateTime.MinValue; followSince = DateTime.UtcNow; claudeSeenAt = DateTime.MinValue; }
+            desktopMode = desktop; terminalMode = terminal;
             shownInClaude = false; lastClaude = null;
             if (!desktop)
             {
@@ -112,7 +120,7 @@ namespace Claudia
             var action = msg.TryGetValue("action", out var a) ? a as string : null;
             var value = msg.TryGetValue("value", out var v) ? v as string : null;
             var id = msg.TryGetValue("id", out var i) ? i as string : null;
-            if (action == "add") hub?.Request("add", value: value == "desktop" ? "desktop" : "claude");
+            if (action == "add") hub?.Request("add", value: Store.NormalizeMode(value));
             else if ((action == "mode" || action == "rename") && id == Store.PetId) HubApply(action, value);
             else if (action == "mode" || action == "rename" || action == "dismiss") hub?.Request("pet", id, action, value);
         }
@@ -120,11 +128,11 @@ namespace Claudia
         // ---- PetHub 回调 ----
         public Dictionary<string, object> HubInfo() => new Dictionary<string, object>
         {
-            ["name"] = Store.Names.TryGetValue("claude", out var n) ? n as string ?? "" : "", ["mode"] = OnDesktop ? "desktop" : "claude",
+            ["name"] = Store.Names.TryGetValue("claude", out var n) ? n as string ?? "" : "", ["mode"] = StayMode,
         };
         public void HubApply(string action, string value)
         {
-            if (action == "mode") SetMode(value == "desktop");
+            if (action == "mode") SetMode(Store.NormalizeMode(value));
             else if (action == "rename") RenameSelf(value);
             else if (action == "dismiss") Leave();
         }

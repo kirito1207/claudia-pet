@@ -141,7 +141,7 @@ namespace Claudia
                 claude.Show();
                 Native.RECT c;
                 var probe = new Pet(null) { claudeHwnd = claude.Handle };
-                if (!probe.ClaudeRect(out c)) throw new Exception("Fake Claude window is not visible");
+                if (!probe.TargetRect(out c)) throw new Exception("Fake Claude window is not visible");
                 Check(c.Right - c.Left == claudeWidth, "Fake Claude window has the wrong width");
 
                 Pet Create(Dictionary<string, object> follow)
@@ -190,6 +190,166 @@ namespace Claudia
                 off.Host.Dispose();
             }
             Console.WriteLine("PASS: follow offset survives startup before the body is reported, and one with the body outside Claude is pulled back by the body");
+        }
+        // Stay-in "terminal": the pet follows the last focused terminal window (exe name decides), hides when there is none, keeps its own shared offsets.
+        public static void TestFollowTerminal()
+        {
+            const int windowWidth = 931, windowHeight = 611, termWidth = 900, termHeight = 700;   // window: 582 x 382 canvas at size 1.6
+            var hits = new object[] { new object[] { 207, 15, 169, 300 } };   // body margins left 331, top 24, right 330 at width 931
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            var exes = new Dictionary<IntPtr, string>();
+            var oldExeOf = FollowNative.ExeOfWindow;
+            FollowNative.ExeOfWindow = h => exes.TryGetValue(h, out var e) ? e : null;   // fake windows belong to this test process: name them by hand
+            var forms = new List<FakeClaude>();
+            try
+            {
+                FakeClaude Fake(string title, string exe, int x, int y)
+                {
+                    var f = new FakeClaude
+                    {
+                        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0, Text = title,
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(area.Left + x, area.Top + y, termWidth, termHeight),
+                    };
+                    f.Show();
+                    exes[f.Handle] = exe;
+                    forms.Add(f);
+                    return f;
+                }
+                var left = Fake("left", "wezterm-gui.exe", 100, 50);
+                var right = Fake("right", "WindowsTerminal.exe", 700, 250);
+                var other = Fake("other", "notepad.exe", 400, 150);
+                var untitled = Fake("", "alacritty.exe", 300, 100);
+
+                // classifier: every listed exe (any case) is a terminal; look-alikes, untitled and non-top-level-visible windows are not
+                foreach (var exe in new[] { "WindowsTerminal.exe", "WindowsTerminalPreview.exe", "conhost.exe", "OpenConsole.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe", "ConEmu.exe", "ConEmu64.exe", "Code.exe", "code.exe" })
+                {
+                    exes[left.Handle] = exe;
+                    Check(FollowNative.TerminalOf(left.Handle) == left.Handle, exe + " was not taken as a terminal");
+                }
+                foreach (var exe in new[] { "notepad.exe", "claude.exe", "explorer.exe", "wezterm.exe", "Code - Insiders.exe", "", null })
+                {
+                    exes[left.Handle] = exe;
+                    Check(FollowNative.TerminalOf(left.Handle) == IntPtr.Zero, (exe ?? "unknown exe") + " was taken as a terminal");
+                }
+                exes[left.Handle] = "wezterm-gui.exe";
+                Check(FollowNative.TerminalOf(untitled.Handle) == IntPtr.Zero, "A window without a title was taken as a terminal");
+                Check(FollowNative.TerminalOf(IntPtr.Zero) == IntPtr.Zero, "No window was taken as a terminal");
+                Native.RECT lc, rc;
+                Check(new Pet(null) { terminalMode = true, terminalHwnd = left.Handle }.TargetRect(out lc) && lc.Right - lc.Left == termWidth, "Fake terminal is not visible");
+                Check(new Pet(null) { terminalMode = true, terminalHwnd = right.Handle }.TargetRect(out rc) && rc.Left != lc.Left, "Fake terminals share a position");
+
+                Pet Create(Dictionary<string, object> terminalOffsets, Dictionary<string, object> follow)
+                {
+                    Store.Settings = new Dictionary<string, object> { ["mode"] = "terminal" };
+                    if (terminalOffsets != null) Store.Settings["followTerminal"] = terminalOffsets;
+                    if (follow != null) Store.Settings["follow"] = follow;
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.terminalMode = true;
+                    pet.LoadFollowOffsets();
+                    return pet;
+                }
+                int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
+                int Top(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+                bool Hidden(Pet pet) => Left(pet) <= -5000 && !pet.shownInClaude;
+                bool InTerminal(Pet pet, Native.RECT t) => pet.shownInClaude && Left(pet) == t.Right - windowWidth - pet.offRight && Top(pet) == t.Bottom - windowHeight - pet.offBottom;
+                void Report(Pet pet) { pet.hitRects = hits; pet.ready = true; pet.UpdateHitRects(); }
+                void Done(Pet pet) { if (pet.moveHook != IntPtr.Zero) FollowNative.Unhook(pet.moveHook); pet.Host.Dispose(); }
+
+                var followUntouched = new Dictionary<string, object> { ["right"] = 777, ["bottom"] = 55 };
+                var pet1 = Create(null, followUntouched);
+                Check(pet1.WantArea() == Area.Terminal, "Mode terminal did not choose the terminal area");
+                Check(pet1.offRight == Pet.HomeOffRight && pet1.offBottom == Pet.DefaultOffBottom, "Terminal offsets did not start from the defaults (follow must not leak in)");
+                pet1.PlaceAtOffsets();
+                Check(Hidden(pet1), "Pet showed before any terminal was focused");
+                pet1.FollowPlace();
+                Check(Hidden(pet1), "Pet showed with no terminal focused");
+                pet1.FollowTerminal(other.Handle);
+                Check(Hidden(pet1) && pet1.terminalHwnd == IntPtr.Zero, "Focusing a non-terminal picked a terminal");
+
+                pet1.FollowTerminal(left.Handle);
+                Check(pet1.terminalHwnd == left.Handle && InTerminal(pet1, lc), "Focusing the left terminal did not move the pet into it");
+                pet1.FollowTerminal(right.Handle);
+                Check(pet1.terminalHwnd == right.Handle && InTerminal(pet1, rc), "Focusing the right terminal did not move the pet into it");
+                pet1.FollowTerminal(left.Handle);
+                Check(pet1.terminalHwnd == left.Handle && InTerminal(pet1, lc), "Focusing the left terminal again did not move the pet back");
+                pet1.FollowTerminal(right.Handle);
+                var rightLeft = Left(pet1);
+                pet1.FollowTerminal(other.Handle);
+                pet1.FollowPlace();
+                Check(pet1.terminalHwnd == right.Handle && Left(pet1) == rightLeft && InTerminal(pet1, rc), "Focusing a non-terminal moved the pet away from the last terminal");
+
+                // offsets: one shared set, saved under its own key, "follow" untouched
+                Check(ReferenceEquals(Store.Settings["follow"], followUntouched), "Switching terminals rewrote follow");
+                Report(pet1);
+                pet1.FollowPlace();
+                Native.MoveTo(pet1.hwnd, Left(pet1) - 60, Top(pet1) - 30);   // a drag
+                pet1.SaveFollowOffsets();
+                var saved = (Dictionary<string, object>)Store.Settings["followTerminal"];
+                Native.GetWindowRect(pet1.hwnd, out var pr);
+                Check(Convert.ToInt32(saved["right"]) == rc.Right - pr.Right && Convert.ToInt32(saved["bottom"]) == rc.Bottom - pr.Bottom && Convert.ToInt32(saved["right"]) == Pet.DefaultOffRight + 60, "Dragged terminal offsets were not saved to followTerminal");
+                Check(ReferenceEquals(Store.Settings["follow"], followUntouched) && (int)followUntouched["right"] == 777, "Saving terminal offsets touched follow");
+                pet1.FollowTerminal(left.Handle);
+                Check(InTerminal(pet1, lc) && pet1.offRight == Pet.DefaultOffRight + 60, "The other terminal did not get the same offsets");
+                pet1.terminalMode = false;   // back to the Claude window: its own offsets are read again
+                pet1.LoadFollowOffsets();
+                Check(pet1.offRight == 777 && pet1.offBottom == 55, "Leaving the terminal did not read the follow offsets");
+                pet1.terminalMode = true;
+                pet1.LoadFollowOffsets();
+                Check(pet1.offRight == Pet.DefaultOffRight + 60, "Returning to the terminal did not read followTerminal");
+
+                // hide rule: minimized, closed target -> hidden; a terminal focused later brings it back
+                pet1.FollowTerminal(right.Handle);
+                Check(InTerminal(pet1, rc), "Pet did not follow the right terminal before it was minimized");
+                right.WindowState = System.Windows.Forms.FormWindowState.Minimized;
+                pet1.FollowPlace();
+                Check(Hidden(pet1), "Pet stayed visible after its terminal was minimized");
+                pet1.FollowTerminal(other.Handle);
+                Check(Hidden(pet1), "A non-terminal brought the pet back while its terminal was minimized");
+                pet1.FollowTerminal(left.Handle);
+                Check(InTerminal(pet1, lc), "Pet did not come back when another terminal got focus");
+                left.Hide();
+                pet1.FollowPlace();
+                Check(Hidden(pet1), "Pet stayed visible after its terminal was hidden");
+                left.Show();
+                pet1.FollowPlace();
+                Check(InTerminal(pet1, lc), "Pet did not come back when its terminal showed again");
+                left.Close();
+                pet1.FollowPlace();
+                Check(Hidden(pet1), "Pet stayed visible after its terminal was closed");
+                Done(pet1);
+
+                // startup guard: a saved terminal offset is kept while the body is unknown, then pulled back by the body
+                exes[other.Handle] = "wezterm-gui.exe";
+                Native.RECT oc; new Pet(null) { terminalMode = true, terminalHwnd = other.Handle }.TargetRect(out oc);
+                var offSaved = new Dictionary<string, object> { ["right"] = oc.Right - windowWidth - (oc.Left - 400), ["bottom"] = 100 };   // window 400 px past the left edge, body 69 px outside
+                var pet2 = Create(offSaved, followUntouched);
+                pet2.FollowTerminal(other.Handle);
+                Check(Left(pet2) == oc.Left - 400, "Saved terminal offset was clamped before the body was known");
+                pet2.FollowPlace();
+                Check(Left(pet2) == oc.Left - 400, "Periodic follow clamped the terminal offset before the body was known");
+                pet2.SaveFollowOffsets();
+                Check(ReferenceEquals(Store.Settings["followTerminal"], offSaved), "Terminal offsets were rewritten before the body was known");
+                Report(pet2);
+                pet2.FollowPlace();
+                Check(Left(pet2) == oc.Left - 331, "Terminal offset with the body outside was not pulled back by the body bounds");
+                pet2.SaveFollowOffsets();
+                Check(Convert.ToInt32(((Dictionary<string, object>)Store.Settings["followTerminal"])["right"]) == oc.Right - windowWidth - (oc.Left - 331) && ReferenceEquals(Store.Settings["follow"], followUntouched), "Pulled-back terminal offset was not saved to followTerminal alone");
+                Done(pet2);
+
+                // modes: terminal is accepted everywhere a mode is read; the Claude area never picks it
+                Check(Store.NormalizeMode("terminal") == "terminal" && Store.NormalizeMode("desktop") == "desktop" && Store.NormalizeMode("claude") == "claude" && Store.NormalizeMode("x") == "claude" && Store.NormalizeMode(null) == "claude", "Mode normalizer");
+                Check(PetHubNames.Info("n", "terminal")["mode"] as string == "terminal" && PetHubNames.InfoFromSettings(new Dictionary<string, object> { ["mode"] = "terminal" })["mode"] as string == "terminal", "Hub did not keep mode terminal");
+                Store.Settings = new Dictionary<string, object> { ["mode"] = "claude" };
+                Check(new Pet(null).WantArea() == Area.Claude, "Mode claude chose the terminal area");
+            }
+            finally
+            {
+                FollowNative.ExeOfWindow = oldExeOf;
+                foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
+            }
+            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name), hides when it is minimized or closed or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
         }
         // The right-click action menu is built from the character folder: an animation marked "hidden": true must not be listed, the same entry without it must be.
         public static void TestActionMenu(string id)
@@ -869,7 +1029,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

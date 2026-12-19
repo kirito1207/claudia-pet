@@ -107,7 +107,7 @@ namespace Claudia
                 if (!Store.ValidPetId(id)) return;
                 Store.PetId = id;
                 var modeArg = Array.IndexOf(args, "--mode");
-                if (modeArg >= 0 && modeArg + 1 < args.Length && (args[modeArg + 1] == "desktop" || args[modeArg + 1] == "claude")) firstMode = args[modeArg + 1];
+                if (modeArg >= 0 && modeArg + 1 < args.Length && Array.IndexOf(Store.PetModes, args[modeArg + 1]) >= 0) firstMode = args[modeArg + 1];
                 var joinArg = Array.IndexOf(args, "--join");
                 if (joinArg >= 0 && joinArg + 1 < args.Length) Store.JoinToken = args[joinArg + 1];
             }

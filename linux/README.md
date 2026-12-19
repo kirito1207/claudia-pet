@@ -56,13 +56,14 @@ Wayland 下普通程序看不到别的窗口在哪，桌宠自己找不到 Claud
 - Claude 最小化、切到别的工作区时，她跟着藏起来。**她站的地方被别的窗口盖住时，她整只藏起来**：Wayland 下没法只被挡住一部分，这一点和 Windows 版不一样。
 - 扩展没装、没启用、找不到 Claude 的窗口，或者 GNOME 升级后不认这个扩展时，她自动待在桌面上，不会消失。
 - 扩展声明支持 GNOME 50。GNOME 升到新的大版本后，要在 `metadata.json` 里加上新版本号（必要时改代码）。
+- **待在终端机窗口里**：在「设置…」→「位置与多开」里选「终端机窗口里」。扩展会把「最后点过（获得焦点）的终端机窗口」的位置、是否最小化、在不在当前工作区和盖在上面的窗口范围一并报给桌宠（状态里的 `terminal`），她跟着那个窗口：点另一个终端机就搬进另一个；点了别的程序她不动；最后点的那个终端机关了、最小化、在别的工作区，或者一个都还没点过时，她先躲起来，等你点终端机再出来。认的终端机：GNOME 终端、控制台（Console / kgx）、Ptyxis、Konsole、xterm / uxterm、Tilix、kitty、Alacritty、WezTerm、foot、Terminator、Xfce 终端，再加 VS Code（`code`、`code-oss`、`codium`）。所有终端机共用一组离窗口右下角多远的位置，和 Claude 窗口里的位置分开记；不看 Claude 在不在，Claude 没开也不退出。没有扩展时这个选项和「Claude 窗口里」一样是灰的。
 - 认 Claude 窗口的办法：先看它属于哪个应用（`com.anthropic.Claude.desktop`），再看窗口类名（`com.anthropic.Claude`），最后看进程的可执行文件名（`claude-desktop`）。
 
 ## 和 Windows 版不一样的地方
 
 | 功能 | Linux 版 |
 |---|---|
-| 待在 Claude 窗口里 | 要 GNOME Shell 扩展（见上文）；被别的窗口盖住时整只藏起来。没有扩展时设置里这个选项是灰的 |
+| 待在 Claude 窗口里、终端机窗口里 | 要 GNOME Shell 扩展（见上文）；被别的窗口盖住时整只藏起来。没有扩展时设置里这两个选项是灰的 |
 | 窗口 | 走 XWayland（`QT_QPA_PLATFORM=xcb`）：Wayland 下普通窗口不能自己摆位置、置顶。窗口不归窗口管理器管（override-redirect），GNOME 不会把它推回屏幕里，挪动也不用等它，所以头顶的透明区能伸出屏幕顶，碰边按人物本体算 |
 | 打开时 | 窗口一出来就在原位，但外形（SHAPE）是空的、看不见；等人物立绘画好再显示，不会先看到名牌或图片的占位框。藏起来也是把外形设成空 |
 | Claude 随登录自启 | 那时交给 MCP 的环境里可能还没有 `DISPLAY`：桌宠从 systemd 用户会话补上，连不上图形界面会在 30 秒内重试 |

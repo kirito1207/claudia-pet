@@ -60,8 +60,9 @@ namespace Claudia
             claudePids = FollowNative.ClaudeAppPids();
             claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
             wasStandalone = Store.Standalone;
-            desktopMode = WantDesktop();
-            Store.Log($"运行方式：{(wasStandalone ? "独立运行" : "跟着 Claude")}，{(desktopMode ? "待在桌面上" : "待在 Claude 窗口里")}");
+            var area = WantArea();
+            desktopMode = area == Area.Desktop; terminalMode = area == Area.Terminal;
+            Store.Log($"运行方式：{(wasStandalone ? "独立运行" : "跟着 Claude")}，{(desktopMode ? "待在桌面上" : terminalMode ? "待在终端机窗口里" : "待在 Claude 窗口里")}");
             current = Store.Settings.TryGetValue("character", out var c) && c is string s ? s : "claude";
 
             // 先放屏幕外，拿到窗口句柄后按像素摆到保存的位置（大小在 HandleCreated 里按当时所在屏幕的缩放重设）
