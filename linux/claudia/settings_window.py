@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from . import store, web
+from . import i18n, store, web
 
 
 class _Window(QWidget):
@@ -24,7 +24,7 @@ class SettingsWindow:
         self.loaded = False
         self.pending_tab = None
         w = self.window = _Window(self.on_destroy)
-        w.setWindowTitle(store.APP_NAME + " 设置")
+        w.setWindowTitle(i18n.t("settings.title"))
         w.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         icon = store.INSTALL / "icon" / "AppIcon.png"
         if icon.exists():
@@ -39,6 +39,9 @@ class SettingsWindow:
         lay.addWidget(self.view)
         self.view.on_loaded = self.on_load
         self.view.load_uri(store.page_url("settings.html"))
+
+    def retitle(self):
+        self.window.setWindowTitle(i18n.t("settings.title"))
 
     def on_message(self, msg):
         try:

@@ -13,7 +13,7 @@ import subprocess
 import gi
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import store  # noqa: E402
+from . import i18n, store  # noqa: E402
 
 # ---------------- 通知 ----------------
 _notify_ready = None
@@ -58,7 +58,7 @@ def make_tray(build_menu, on_activate):
 
     def fill():
         menu.clear()
-        show = QAction("叫她出来", menu)
+        show = QAction(i18n.t("tray.show"), menu)
         show.triggered.connect(lambda *_: on_activate())
         menu.addAction(show)
         menu.addSeparator()
@@ -111,7 +111,7 @@ def set_hotkey(choice):
         if binding:
             paths.append(_PATH)
             schema = f"{_MK}.custom-keybinding:{_PATH}"
-            _gsettings("set", schema, "name", store.APP_NAME + " 隐藏 / 显示")
+            _gsettings("set", schema, "name", i18n.t("linux.hotkeyName", app=store.APP_NAME))
             _gsettings("set", schema, "command", f"{store.launcher()} --toggle")
             _gsettings("set", schema, "binding", binding)
         r = _gsettings("set", _MK, "custom-keybindings", "[" + ", ".join(f"'{p}'" for p in paths) + "]")

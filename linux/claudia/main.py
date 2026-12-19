@@ -19,7 +19,7 @@ faulthandler.enable()
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from claudia import claude, store  # noqa: E402
+from claudia import claude, i18n, store  # noqa: E402
 
 MENU_QSS = """
 QMenu { background: #fffaf6; border: 1px solid #ead8ca; border-radius: 10px; padding: 4px 0; }
@@ -224,12 +224,13 @@ def choose_identity():
 
 
 def main(args):
+    store.load_app()   # 所有桌宠共用的设置（含界面语言，命令行的提示也跟着）；第一次从原来第一只的设置里搬过来
     if "--ensure" in args or "--mcp" in args:
         # 这两个会把桌宠拉起来（子进程继承这里的环境）：先补好图形界面的变量。等桌宠自己再补时，
         # MCP 进程往往已经退了、父进程链断了，就找不到了
         fill_session_env()
     if "--ensure" in args:
-        store.log("--ensure：" + claude.ensure())
+        claude.ensure("--ensure")
         return 0
     if "--mcp" in args:
         claude.mcp_serve()
@@ -250,10 +251,10 @@ def main(args):
                 elif t == "gnome":
                     msg = claude.set_gnome_extension(install)
                 else:
-                    raise ValueError("不认识：" + t)
+                    raise ValueError(i18n.t("cli.unknownTarget", target=t))
             except Exception as e:
                 code = 1
-                msg = "没有完成：" + str(e)
+                msg = i18n.t("integration.failed", error=e)
             store.log(f"{flag} {t}：{msg}".replace("\n", " "))
             print(f"[{t}] {msg}")
         return code
@@ -263,7 +264,7 @@ def main(args):
             if pethub.send_cli(flag[2:]):   # 交给负责人（谁是负责人见 pethub.py）
                 return 0
             if flag != "--show":
-                print(store.APP_NAME + " 没在运行", file=sys.stderr)
+                print(i18n.t("cli.notRunning", app=store.APP_NAME), file=sys.stderr)
                 return 1
             break   # --show 而她没开：照常打开
 
@@ -297,7 +298,7 @@ def main(args):
     os.environ.setdefault("QT_SCALE_FACTOR", "1")
     if not wait_for_display():
         store.log(f"打不开图形界面：DISPLAY={os.environ.get('DISPLAY')!r}，XAUTHORITY={os.environ.get('XAUTHORITY')!r}")
-        print(store.APP_NAME + "：打不开图形界面", file=sys.stderr)
+        print(i18n.t("linux.noDisplay", app=store.APP_NAME), file=sys.stderr)
         return 1
     ensure_compositor()   # 没有合成器时透明处是黑的：开窗口前先拉起 picom（装了的话）
     if not os.environ.get("CLAUDIA_DEBUG"):
@@ -325,11 +326,9 @@ def main(args):
             claude.USER_QUIT_FLAG.unlink()   # 打开了：恢复跟着 Claude 出现
         except OSError:
             pass
-    store.log(f"启动 {store.version()}，{os.uname().sysname} {os.uname().release}，"
-              f"会话 {os.environ.get('XDG_SESSION_TYPE', '?')}，Qt {os.environ.get('QT_QPA_PLATFORM')}")
+    store.log(f"启动 {store.version()}，{os.uname().sysname} {os.uname().release}，会话 {os.environ.get('XDG_SESSION_TYPE', '?')}，Qt {os.environ.get('QT_QPA_PLATFORM')}")
     fresh = leader is not None and not (store.DATA / "settings.json").exists()
     store.load_settings()
-    store.load_app()   # 所有桌宠共用的设置；第一次从原来第一只的设置里搬过来
     if first_mode and "mode" not in store.settings:
         store.settings["mode"] = first_mode
         store.save_settings()

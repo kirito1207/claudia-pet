@@ -19,7 +19,7 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtGui import QAction, QCursor, QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget  # noqa: E402
 
-from . import actions, claude, pethub, store, system, update, web, xshape, xwin  # noqa: E402
+from . import actions, claude, i18n, pethub, store, system, update, web, xshape, xwin  # noqa: E402
 from .claude_window import ClaudeWindowWatch  # noqa: E402
 from .notices import TaskNoticePolicy, legacy_notice, pending_notices  # noqa: E402
 
@@ -185,9 +185,7 @@ class Pet:
         self.desktop_mode = self.want_desktop()
         c = store.settings.get("character")
         self.current = c if isinstance(c, str) else "claude"
-        store.log(f"运行方式：{'独立运行' if self.was_standalone else '跟着 Claude'}，"
-                  f"{'待在桌面上' if self.desktop_mode else '待在 Claude 窗口里'}"
-                  f"（GNOME 扩展{'在' if self.claude_watch.available else '不在'}）")
+        store.log(f"运行方式：{'独立运行' if self.was_standalone else '跟着 Claude'}，{'待在桌面上' if self.desktop_mode else '待在 Claude 窗口里'}（GNOME 扩展{'在' if self.claude_watch.available else '不在'}）")
 
         # 不归窗口管理器管的窗口（X11 override-redirect，Qt 的 X11BypassWindowManagerHint）：GNOME 会把普通窗口推回屏幕里
         # （头顶的透明区伸不出屏幕顶，碰边判定就不对），挪窗口也要先经过它、拖起来慢半拍。这种窗口自己定位置、挪了马上生效，
@@ -268,7 +266,7 @@ class Pet:
         if not ok:
             store.log("网页没加载成功")
         self.load_characters()
-        self.js(f"init({self.manifest_json}); setCharacter({store.dumps(self.current)}, true); "
+        self.js(f"init({self.manifest_json}); setLanguage({store.dumps(i18n.current())}); setCharacter({store.dumps(self.current)}, true); "
                 f"setAuraMode({store.dumps(self.aura_mode())}); setShowName({'true' if self.show_name() else 'false'}); "
                 f"setQuotaStyle({store.dumps(self.quota_style())}); setAppearance({store.dumps(self.appearance_values())}); "
                 f"setBehavior({store.dumps(self.behavior_state())})")
@@ -500,7 +498,7 @@ class Pet:
     def update_tick(self):
         if self.update_to_say and self.ready and not self.concealed and not self.user_hidden:
             v, self.update_to_say = self.update_to_say, None
-            self.js(f"say({store.dumps(f'有新版本 {v} 啦，去设置「关于」里看看～')})")
+            self.js(f"say({store.dumps(i18n.t('pet.updateAvailable', version=v))})")
             d = update.load()
             d["notified"] = v   # 同一个版本只说一次
             update.save(d)
@@ -592,10 +590,8 @@ class Pet:
         foreground = bool(window_state and window_state.get("focused") is True)
         if not self.notices.accept(nid, kind, ts, time.time(), enabled, foreground, store.app_on("notifyBackgroundOnly")):
             return
-        title = {"waiting": "Claude 需要你确认", "error": "Claude 任务出错"}.get(kind, "Claude 任务已完成")
-        text = {"waiting": "有授权申请或问题等待你处理，回到 Claude 看一下吧。",
-                "error": "这一轮未能正常完成，请回到 Claude 查看。"}.get(kind, "这一轮工作已结束，可以回到 Claude 查看结果。")
-        system.notify(title, text, warn=kind == "error")
+        kind = kind if kind in ("waiting", "error") else "complete"
+        system.notify(i18n.t(f"notice.{kind}.title"), i18n.t(f"notice.{kind}.text"), warn=kind == "error")
 
     # ================= 每秒一次 =================
     def tick(self):
@@ -1410,6 +1406,10 @@ class Pet:
     def hotkey_label(self):
         return next((label for i, label, _ in system.CHOICES if i == self.hide_hotkey()), None)
 
+    def hide_label(self):
+        label = self.hotkey_label()
+        return i18n.t("menu.hideWithKey", key=label) if label else i18n.t("menu.hide")
+
     def register_hotkey(self, startup=False):
         if not self.is_leader:
             return
@@ -1433,26 +1433,25 @@ class Pet:
             parent.addAction(a)
             return a
 
-        item("摸摸头", lambda: self.js("handleClick('pat')"))
-        item("戳一下", lambda: self.js("handleClick('poke')"))
+        item(i18n.t("menu.pat"), lambda: self.js("handleClick('pat')"))
+        item(i18n.t("menu.poke"), lambda: self.js("handleClick('poke')"))
         sub = self.build_action_menu()
         if sub is not None:
-            sub.setTitle("动作")
+            sub.setTitle(i18n.t("menu.actions"))
             menu.addMenu(sub)
         menu.addSeparator()
-        item("多开和位置…", lambda: self.open_settings("pets"))
-        item("设置…", lambda: self.open_settings())
-        item("回到默认位置", self.recenter)
-        label = self.hotkey_label()
-        item(f"暂时隐藏（{label}）" if label else "暂时隐藏", lambda: self.set_user_hidden(True))
+        item(i18n.t("menu.petsAndPosition"), lambda: self.open_settings("pets"))
+        item(i18n.t("menu.settings"), lambda: self.open_settings())
+        item(i18n.t("menu.recenter"), self.recenter)
+        item(self.hide_label(), lambda: self.set_user_hidden(True))
         if True:   # 鼠标穿透：所有桌宠一起开关；开了以后点不到她们，要从托盘关
-            ct = QAction("鼠标穿透（点击落到后面的窗口）", menu)
+            ct = QAction(i18n.t("menu.clickThrough"), menu)
             ct.setCheckable(True)
             ct.setChecked(self.click_through())
             ct.toggled.connect(lambda on: self._safe(lambda: self.set_click_through(on)))
             menu.addAction(ct)
         menu.addSeparator()
-        item("退出", self.quit_self)   # 只走这一只（2026-11-27 用户定：每只平级，菜单一样）
+        item(i18n.t("menu.quit"), self.quit_self)   # 只走这一只（2026-11-27 用户定：每只平级，菜单一样）
         return menu
 
     def build_tray_menu(self, menu):
@@ -1461,16 +1460,15 @@ class Pet:
             a = QAction(text, menu)
             a.triggered.connect(lambda *_: self._safe(fn))
             menu.addAction(a)
-        label = self.hotkey_label()
-        item(f"暂时隐藏（{label}）" if label else "暂时隐藏", lambda: self.set_user_hidden(True))
-        ct = QAction("鼠标穿透（点击落到后面的窗口）", menu)
+        item(self.hide_label(), lambda: self.set_user_hidden(True))
+        ct = QAction(i18n.t("menu.clickThrough"), menu)
         ct.setCheckable(True)
         ct.setChecked(self.click_through())
         ct.toggled.connect(lambda on: self._safe(lambda: self.set_click_through(on)))
         menu.addAction(ct)
-        item("设置…", lambda: self.open_settings())
+        item(i18n.t("menu.settings"), lambda: self.open_settings())
         menu.addSeparator()
-        item("全部退出", lambda: self.hub.request("quitAll"))
+        item(i18n.t("tray.quitAll"), lambda: self.hub.request("quitAll"))
 
     @staticmethod
     def _safe(fn):
@@ -1499,28 +1497,16 @@ class Pet:
         if not have:
             return None
         root = QMenu()
-        used = set()
 
         def add(parent, pose, label):
             a = QAction(label, parent)
             a.triggered.connect(lambda *_, p=pose: self.play_action(p))
             parent.addAction(a)
 
-        for group, poses in actions.GROUPS:
-            sub = QMenu(group, root)
-            n = 0
-            for p in poses:
-                if p in have:
-                    used.add(p)
-                    add(sub, p, actions.NAMES.get(p, p))
-                    n += 1
-            if n:
-                root.addMenu(sub)
-        others = sorted(p for p in have if p not in used and p not in actions.HIDDEN)
-        if others:
-            sub = QMenu("其他", root)
-            for p in others:
-                add(sub, p, p)
+        for title, items in actions.menu_data(have):
+            sub = QMenu(title, root)
+            for pose, label in items:
+                add(sub, pose, label)
             root.addMenu(sub)
         return root
 
@@ -1607,7 +1593,7 @@ class Pet:
             info = known.get(cid) if isinstance(known.get(cid), dict) else {}
             chars.append({"id": cid, "name": name, "defaultName": info.get("defaultName") or cid, "accent": info.get("accent"),
                           "custom": store.names().get(cid) or ""})
-        hotkeys = [{"id": "off", "label": "不用快捷键"}] + [{"id": i, "label": label} for i, label, _ in system.CHOICES]
+        hotkeys = [{"id": "off", "label": i18n.t("hotkey.off")}] + [{"id": i, "label": label} for i, label, _ in system.CHOICES]
         return {
             "version": store.version() + " Linux", "platform": "linux", "appVersion": store.version(),
             "claudeWindow": bool(self.claude_watch and self.claude_watch.available),
@@ -1620,10 +1606,11 @@ class Pet:
             "physicsEnabled": self.physics_enabled(), "ceilingBounce": store.setting_on("ceilingBounce"),
             "physics": {k: self.physics_value(k) for k in PHYSICS_RANGES}, "physicsRanges": PHYSICS_RANGES,
             "hideHotkey": self.hide_hotkey(), "hotkeyFailed": self.hotkey_failed and self.is_leader, "hotkeys": hotkeys,
-            "hotkeyHint": "按一下藏起来，再按一下出来（加在 GNOME 设置的「自定义快捷键」里）；也可以从托盘菜单叫她出来",
+            "hotkeyHint": i18n.t("linux.hotkeyHint"),
             "character": self.current, "characters": chars,
             "integrations": claude.integrations(bool(self.claude_watch and self.claude_watch.available)),
             "runMode": "standalone" if store.standalone() else "claude",
+            "language": store.app.get("language") if store.app.get("language") in i18n.LOCALES else "auto", "locale": i18n.current(),
             "pets": self.pet_list(), "maxPets": store.MAX_PETS,
             "deskLayer": self.desk_layer(), "deskLayers": list(self.DESK_LAYERS),
             "clickThrough": self.click_through(),   # 所有桌宠共用
@@ -1675,6 +1662,9 @@ class Pet:
                     self.js(f"setQuotaStyle({store.dumps(value)})")
             elif key == "deskLayer":
                 self.set_desk_layer(value)
+            elif key == "language":
+                if value in i18n.SETTINGS:   # 共用设置：大家一起换
+                    self.set_app("language", value)
             elif key == "clickThrough":
                 if isinstance(value, bool):
                     self.set_click_through(value)
@@ -1749,11 +1739,11 @@ class Pet:
         try:
             message = {"plugin": claude.set_plugin, "mcp": claude.set_mcp, "gnome": claude.set_gnome_extension}[target](install)
         except Exception as e:
-            message = "没有完成：" + str(e)
+            message = i18n.t("integration.failed", error=e)
             store.log(f"接入 {target} 失败: {e!r}")
         store.log(f"接入 {target} {'install' if install else 'uninstall'}：{message}".replace("\n", " "))
         parent = self.settings_window.window if self.settings_window else None
-        QMessageBox.information(parent, store.APP_NAME + " · 接入 Claude", message)
+        QMessageBox.information(parent, i18n.t("title.integration", app=store.APP_NAME), message)
 
     def open_settings(self, tab=None):
         from .settings_window import SettingsWindow
@@ -1782,9 +1772,10 @@ class Pet:
 
     @staticmethod
     def launch_pet(pid, mode=None, join=None):
-        r = claude.launch(["--pet", pid] + (["--mode", mode] if mode else []) + (["--join", join] if join else []))
-        store.log(f"叫出 {pid} 号：{r}")
-        return r.startswith("已打开")
+        store.log(f"叫出 {pid} 号")
+        ok, detail = claude.launch(["--pet", pid] + (["--mode", mode] if mode else []) + (["--join", join] if join else []))
+        claude.log_launch(f"--pet {pid}", ok, detail)
+        return ok
 
     # ---- 多开：每只平级，都经过 pethub（谁是负责人、怎么交接见 pethub.py 开头）----
     def leave(self):
@@ -1873,8 +1864,11 @@ class Pet:
         self.set_user_hidden(not self.user_hidden)
 
     def hub_app_changed(self):
-        """共用设置（快捷键、通知、鼠标穿透）重读一遍、照着来"""
+        """共用设置（快捷键、通知、鼠标穿透、界面语言）重读一遍、照着来"""
+        before = i18n.current()
         store.load_app()
+        if i18n.current() != before:
+            self.language_changed()
         self.applied_hit = None
         self.apply_input_shape(force_empty=not self.on_screen())
         self.update_yield()   # 待在桌面上时的层级
@@ -1883,6 +1877,13 @@ class Pet:
             if self.tray:   # 托盘菜单是事先做好的：勾选状态跟着变
                 GLib.idle_add(lambda: (self.tray.refresh(), False)[1] if self.tray else False)
         self.push_settings()
+
+    def language_changed(self):
+        """界面语言换了：网页、设置窗口标题换语言；右键菜单每次弹出时现建，托盘菜单在 hub_app_changed 里重填"""
+        if self.ready:
+            self.js(f"setLanguage({store.dumps(i18n.current())})")
+        if self.settings_window:
+            self.settings_window.retitle()
 
     def hub_user_quit(self):
         """从菜单退出过（最后一只也走了、全部退出）：之后 Claude 先不把她叫出来，见 claude.ensure"""
