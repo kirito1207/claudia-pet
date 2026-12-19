@@ -110,8 +110,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
     <div class="ctl"><label class="switch"><input type="checkbox" data-key="showName" aria-label="显示名字"><span></span></label></div></div>
   <div class="item"><div class="label"><label for="customName">自定义名字</label><small>最多 20 个字，留空用默认名字</small></div>
     <div class="ctl name-ctl"><input type="text" id="customName" maxlength="20" placeholder="claudia" autocomplete="off"><button id="saveName" disabled>保存</button><button id="resetName" disabled>还原</button></div></div>
-  <div class="item"><div class="label">额度显示<small>名字下面 Claude 的 5 小时 / 每周额度；快用完时变红</small></div>
-    <div class="ctl"><div class="seg" id="quotaStyle"><button data-v="text">文字</button><button data-v="bars">额度条</button></div></div></div>
+  <div class="item"><div class="label">额度显示<small>名字下面 Claude 的 5 小时 / 每周额度；快用完时变红；选「关闭」就不显示</small></div>
+    <div class="ctl"><div class="seg" id="quotaStyle"><button data-v="text">文字</button><button data-v="bars">额度条</button><button data-v="off">关闭</button></div></div></div>
   <div class="item"><div class="label">背景光晕<small>「自动」在深色模式下不显示</small></div>
     <div class="ctl"><div class="seg" id="aura"><button data-v="auto">自动</button><button data-v="on">始终显示</button><button data-v="off">关闭</button></div></div></div>
 </div>

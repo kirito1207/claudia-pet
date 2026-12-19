@@ -69,6 +69,15 @@ const root = path.resolve(__dirname, '..');
       }
       await page.screenshot({path:path.join(root,`build/${tab}-settings.png`),fullPage:true});
     }
+    // 额度显示：文字 / 额度条 / 关闭；没存过 = 文字
+    await page.evaluate(() => showTab('look'));
+    const quotaOn = () => page.evaluate(() => [...$('quotaStyle').children].filter(b => b.classList.contains('on')).map(b => b.dataset.v));
+    assert.deepEqual(await quotaOn(), ['text']);
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#quotaStyle [data-v="off"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'quotaStyle', value: 'off' }]);
+    await page.evaluate(s => setState({ ...s, quotaStyle: 'off' }), state);
+    assert.deepEqual(await quotaOn(), ['off']);
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.key === 'idleFrequency' && m.value === 'lively')));

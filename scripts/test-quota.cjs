@@ -129,6 +129,28 @@ console.log('PASS: quota fresh (reset passed, low recompute, stale note, used-pe
       assert.equal(cleared.low, false, style);
       assert.equal(cleared.tier, null, style);
     }
+    // 额度关闭：整块不显示，人物（#stage）位置不变，点击区域里不再有额度那一块（让点击穿过空位）
+    const layout = () => page.evaluate(() => {
+      const r = $('stage').getBoundingClientRect();
+      return { stage: [r.x, r.y, r.width, r.height], quota: getComputedStyle($('quota')).display, hits: hitRects(), noQuotaClass: document.documentElement.classList.contains('no-quota') };
+    });
+    for (const style of ['text', 'bars']) {
+      await show(style, 1, 7200);
+      const on = await layout();
+      assert.notEqual(on.quota, 'none', `${style}: quota shows before off`);
+      await page.evaluate(() => setQuotaStyle('off'));
+      const off = await layout();
+      assert.equal(off.quota, 'none', `${style}: off hides #quota`);
+      assert.deepEqual(off.stage, on.stage, `${style}: off must not move the character`);
+      assert.equal(off.hits.length, on.hits.length - 1, `${style}: off removes exactly one hit area`);
+      assert.deepEqual(off.hits, on.hits.slice(0, -1), `${style}: off drops the quota hit area (the last one in hitElements)`);
+      await page.evaluate(style => setQuotaStyle(style), style);
+      const back = await layout();
+      assert.equal(back.noQuotaClass, false, `${style}: leaving off clears the class`);
+      assert.deepEqual(back.hits, on.hits, `${style}: leaving off restores the quota hit area`);
+    }
+    await page.evaluate(() => setQuotaStyle('nonsense'));
+    assert.equal((await layout()).noQuotaClass, false, 'an unknown style is text, not off');
     assert.deepEqual(errors, []);
     console.log('PASS: quota page (text/bars stale note, reset passed, re-evaluate)');
   } finally {

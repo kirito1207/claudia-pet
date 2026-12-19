@@ -109,6 +109,8 @@ html.cardrow #bubble:not(.hide) { transform: translateY(calc(-14px * max(1, var(
   max-width: calc(236px * var(--k)); box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #caption:empty { visibility: hidden; }
 html.no-name #caption { display: none; }
+/* 额度关掉：整块不显示（!important：压过 #quota.bars:not(:empty) 的 display: grid）。底栏有最小高度，人物位置不变；隐藏后点击穿过这块空位（见 hitRects） */
+html.no-quota #quota { display: none !important; }
 #quota { max-width: calc(236px * var(--k)); text-align: center; line-height: 1.35; margin-top: calc(2px * var(--k)); padding: calc(1px * var(--k)) calc(8px * var(--k));
   border-radius: calc(7px * var(--k)); background: transparent; color: #6b4a3a; font-weight: 600; font-size: calc(10px * var(--k)); }
 #quota:empty { display: none; }
@@ -254,7 +256,7 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 //   setCharacter(id)        设定角色（Claudia 只有 Claude 娘）
 //   applyCharState(id, s)   Claude 的工作状态（插件写的 claude-state.json）
 //   setQuota(id, q, at)     Claude 的额度（插件写的 claude-quota.json；at 是它的修改时间，秒）
-//   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）
+//   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示
 //   handleClick(kind)       单击 = pat（摸摸头），右键菜单「戳一下」= poke
 
 const MOTION = {
@@ -714,9 +716,13 @@ function say(line) {
   b.textContent = line
   b.classList.remove('hide')
 }
-// ---- 额度：Claude 的 5 小时 / 每周窗口（插件写 claude-quota.json）。'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）----
+// ---- 额度：Claude 的 5 小时 / 每周窗口（插件写 claude-quota.json）。'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示 ----
 let quotaStyle = 'text'
-function setQuotaStyle(s) { quotaStyle = s === 'bars' ? 'bars' : 'text'; renderQuota() }
+function setQuotaStyle(s) {
+  quotaStyle = s === 'bars' ? 'bars' : 'text'
+  document.documentElement.classList.toggle('no-quota', s === 'off')
+  renderQuota()
+}
 function renderQuota() {
   const el = $('quota')
   el.style.gridTemplateColumns = ''

@@ -12,7 +12,7 @@ namespace Claudia
 {
     sealed partial class Pet
     {
-        static string QuotaStyle => Store.Settings.TryGetValue("quotaStyle", out var v) && v as string == "bars" ? "bars" : "text";
+        static string QuotaStyle => Store.Settings.TryGetValue("quotaStyle", out var v) && v is string s && (s == "bars" || s == "off") ? s : "text";
         static void After(int ms, Action a)
         {
             var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };

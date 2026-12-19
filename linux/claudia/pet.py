@@ -1537,7 +1537,8 @@ class Pet:
         return v if v in ("on", "off") else "auto"
 
     def quota_style(self):
-        return "bars" if store.settings.get("quotaStyle") == "bars" else "text"
+        v = store.settings.get("quotaStyle")
+        return v if v in ("bars", "off") else "text"
 
     def idle_frequency(self):
         v = store.settings.get("idleFrequency")
@@ -1633,7 +1634,7 @@ class Pet:
                 if value in ("p", "h", "off"):   # 共用设置：负责人重新注册
                     self.set_app("hideHotkey", value)
             elif key == "quotaStyle":
-                if value in ("text", "bars"):
+                if value in ("text", "bars", "off"):
                     store.settings["quotaStyle"] = value
                     store.save_settings()
                     self.js(f"setQuotaStyle({store.dumps(value)})")
