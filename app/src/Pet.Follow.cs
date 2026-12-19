@@ -237,7 +237,8 @@ namespace Claudia
         void DropStaleTerminal()
         {
             if (terminalHwnd == IntPtr.Zero || FollowNative.IsSameProcessWindow(terminalHwnd, terminalPid)) return;
-            terminalHwnd = IntPtr.Zero; terminalPid = 0; lastClaude = null;
+            terminalHwnd = IntPtr.Zero; terminalPid = 0;
+            if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
         }
 
         /// <summary>前台换成了 front：它（的顶层窗口）是终端机就记成最后点过的，给出 true；不是就给出 false，什么也不动。任何模式下都记，只有终端机窗口里才搬（FollowTerminal）</summary>
@@ -351,7 +352,7 @@ namespace Claudia
         /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）</summary>
         void PlaceHome()
         {
-            RememberTerminal(FullscreenNative.GetForegroundWindow());
+            RememberTerminal(FollowNative.ForegroundWindow());
             if (desktopMode) PlaceOnDesktop(); else PlaceInTarget();
         }
 
@@ -479,6 +480,8 @@ namespace Claudia
                 "WindowsTerminal.exe", "WindowsTerminalPreview.exe", "conhost.exe", "OpenConsole.exe", "wezterm-gui.exe",
                 "alacritty.exe", "mintty.exe", "ConEmu.exe", "ConEmu64.exe", "Code.exe",
             };
+            /// <summary>此刻的前台窗口（测试里换成假的：测试窗口不一定拿得到前台）</summary>
+            public static Func<IntPtr> ForegroundWindow = FullscreenNative.GetForegroundWindow;
             /// <summary>窗口所属进程的可执行文件名（测试里换成假的）</summary>
             public static Func<IntPtr, string> ExeOfWindow = h =>
             {

@@ -201,6 +201,7 @@ namespace Claudia
             var exes = new Dictionary<IntPtr, string>();
             var oldExeOf = FollowNative.ExeOfWindow;
             FollowNative.ExeOfWindow = h => exes.TryGetValue(h, out var e) ? e : null;   // fake windows belong to this test process: name them by hand
+            var oldForeground = FollowNative.ForegroundWindow;
             var forms = new List<FakeClaude>();
             try
             {
@@ -376,6 +377,37 @@ namespace Claudia
                 Check(Hidden(petB) && petB.terminalHwnd == IntPtr.Zero, "A stale terminal remembered in another mode was followed after switching into terminal mode");
                 Done(petB);
 
+                // dropping a stale terminal clears the followed-window cache only in terminal mode: in Claude mode lastClaude is the Claude position
+                var gone = Fake("gone", "wezterm-gui.exe", 500, 300);
+                var goneHwnd = gone.Handle;
+                uint gonePid; Native.GetWindowThreadProcessId(goneHwnd, out gonePid);
+                gone.Close();
+                var cache = new Native.RECT { Left = 10, Top = 20, Right = 1210, Bottom = 820 };
+                var petC = new Pet(null) { terminalMode = false, terminalHwnd = goneHwnd, terminalPid = gonePid };
+                petC.lastClaude = cache;
+                Check(!petC.RememberTerminal(IntPtr.Zero), "A null focus was taken as a terminal");
+                Check(petC.terminalHwnd == IntPtr.Zero && petC.terminalPid == 0, "A closed terminal was not dropped outside terminal mode");
+                Check(petC.lastClaude.HasValue && Same(petC.lastClaude.Value, cache), "Dropping a stale terminal in Claude mode cleared the Claude position cache");
+                var petD = new Pet(null) { terminalMode = true, terminalHwnd = goneHwnd, terminalPid = gonePid };
+                petD.lastClaude = cache;
+                petD.RememberTerminal(IntPtr.Zero);
+                Check(petD.terminalHwnd == IntPtr.Zero && petD.lastClaude == null, "Dropping a stale terminal in terminal mode kept the followed-window cache");
+
+                // startup and area switches record the terminal that is in front right now (the foreground notification never saw it)
+                var petE = Create(null, null);
+                FollowNative.ForegroundWindow = () => other.Handle;
+                petE.PlaceHome();
+                Check(petE.terminalHwnd == other.Handle && InTerminal(petE, oc), "Startup did not go into the terminal that was already in front");
+                Done(petE);
+                var petF = Create(null, null);
+                FollowNative.ForegroundWindow = () => IntPtr.Zero;
+                petF.SwitchArea(Area.Desktop);
+                Check(petF.terminalHwnd == IntPtr.Zero, "A non-terminal in front was remembered when switching to the desktop");
+                FollowNative.ForegroundWindow = () => right.Handle;
+                petF.SwitchArea(Area.Terminal);
+                Check(petF.terminalHwnd == right.Handle && InTerminal(petF, rc), "Switching into terminal mode did not go into the terminal in front");
+                Done(petF);
+
                 // modes: terminal is accepted everywhere a mode is read; the Claude area never picks it
                 Check(Store.NormalizeMode("terminal") == "terminal" && Store.NormalizeMode("desktop") == "desktop" && Store.NormalizeMode("claude") == "claude" && Store.NormalizeMode("x") == "claude" && Store.NormalizeMode(null) == "claude", "Mode normalizer");
                 Check(PetHubNames.Info("n", "terminal")["mode"] as string == "terminal" && PetHubNames.InfoFromSettings(new Dictionary<string, object> { ["mode"] = "terminal" })["mode"] as string == "terminal", "Hub did not keep mode terminal");
@@ -385,6 +417,7 @@ namespace Claudia
             finally
             {
                 FollowNative.ExeOfWindow = oldExeOf;
+                FollowNative.ForegroundWindow = oldForeground;
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
             Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
