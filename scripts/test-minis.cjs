@@ -363,6 +363,116 @@ function manifest() {
       await page.close()
     }
 
+    // ---- 5b. 往内递补：有人离开后外侧的小角色滑到内侧空位，永远紧靠主角；离开中的不滑；有人在等位时补进外侧 ----
+    {
+      const compactDir = path.join(previewDir, 'compact')
+      fs.mkdirSync(compactDir, { recursive: true })
+      const FIRST = 74, PITCH = 82, EXPECT = [FIRST, FIRST, FIRST + PITCH, FIRST + PITCH, FIRST + 2 * PITCH, FIRST + 2 * PITCH]   // 距主角中线（舞台 250 宽，页面 k = 1 即 1:1 像素）
+      const probe = page => page.evaluate(() => {
+        const c = SHEET, body = $('body').getBoundingClientRect(), mainCx = body.left + body.width / 2
+        return { mainCx, minis: Object.fromEntries([...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(); return [el.dataset.id, r.left + c.centerX * r.width / c.w - mainCx] })) }
+      })
+      const running = ids => ids.map(id => ({ id, pose: 'reading' }))
+      const compactFeed = (page, ids, doneIds = []) => feed(page, [sess('A', 'thinking', 'focused', { subs: ids.map(id => ({ id, pose: 'reading', done: doneIds.includes(id) })) })])
+      // (1) 3 个在跑：第一个 done 播完淡出后，剩下两个站到 slot 0 和 1（±74），中间的位移是动画；离开中的和别的小角色都不动
+      {
+        const page = await boot()
+        await compactFeed(page, ['a', 'b', 'c'])
+        await page.waitForFunction(() => Minis.state().length === 3 && document.querySelectorAll('.mini video.on').length === 3, null, { timeout: 8000 })
+        await sleep(1000)   // 淡入完、不再有位移
+        const before = await probe(page)
+        assert.deepEqual(['a', 'b', 'c'].map(id => Math.round(before.minis[id])), [-FIRST, FIRST, -(FIRST + PITCH)], 'arrival order fills slot 0 (left), 1 (right), 2 (left)')
+        await page.screenshot({ path: path.join(compactDir, 'before-3minis.png') })
+        await page.evaluate(() => {   // 每帧记下每个小角色离主角中线的距离和有哪些还在
+          window.__samples = []
+          const tick = () => {
+            const body = $('body').getBoundingClientRect(), mainCx = body.left + body.width / 2
+            window.__samples.push({ t: performance.now(), cx: Object.fromEntries([...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(); return [el.dataset.id, r.left + SHEET.centerX * r.width / SHEET.w - mainCx] })) })
+            window.__raf = requestAnimationFrame(tick)
+          }
+          tick()
+        })
+        await compactFeed(page, ['a', 'b', 'c'], ['a'])
+        await page.waitForFunction(() => Minis.state().length === 2 && !document.querySelector('.mini[data-id=a]'), null, { timeout: 10000 })
+        await sleep(900)   // 滑完
+        await page.evaluate(() => cancelAnimationFrame(window.__raf))
+        const samples = await page.evaluate(() => window.__samples)
+        const gone = samples.findIndex(s => !('a' in s.cx))
+        assert.ok(gone > 0, 'the leaving mini disappears after it was sampled')
+        const still = ['a', 'b', 'c']
+        for (const s of samples.slice(0, gone)) for (const id of still) assert.ok(Math.abs(s.cx[id] - before.minis[id]) <= .5, `${id} must not move while a is happy / fading (got ${s.cx[id]}, was ${before.minis[id]})`)
+        const mid = id => samples.slice(gone).filter(s => Math.abs(s.cx[id] - before.minis[id]) > 6 && Math.abs(s.cx[id] - (id === 'b' ? -FIRST : FIRST)) > 6)
+        assert.ok(mid('b').length >= 3 && mid('c').length >= 3, `b and c must slide through intermediate positions (b ${mid('b').length}, c ${mid('c').length} samples)`)
+        const after = await probe(page)
+        assert.ok(Math.abs(after.minis.b + FIRST) <= 3, `b sits at slot 0 (left ${FIRST}): ${after.minis.b}`)
+        assert.ok(Math.abs(after.minis.c - FIRST) <= 3, `c sits at slot 1 (right ${FIRST}): ${after.minis.c}`)
+        assert.deepEqual(await page.evaluate(() => Minis.state().map(x => [x.id, x.slot])), [['b', 0], ['c', 1]])
+        // 脚底还在主角脚底那条线上
+        const g = await geometry(page)
+        for (const n of g.minis) assert.ok(Math.abs(n.b - g.mainFeet) <= 1, `mini feet ${n.b} stay on the feet line ${g.mainFeet}`)
+        await page.screenshot({ path: path.join(compactDir, 'after-2minis.png') })
+        await page.close()
+      }
+      // (2) 6 个在跑 + 2 个在等：一个 done 离开后还是 6 个、没有空位、「+N」减 1；再走一个，等位的都补上
+      {
+        const page = await boot()
+        const ids = ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7']
+        const dist = async () => { const p = await probe(page); return Object.values(p.minis).map(v => Math.round(Math.abs(v))).sort((x, y) => x - y) }
+        await compactFeed(page, ids)
+        await page.waitForFunction(() => Minis.state().length === 6 && document.querySelectorAll('.mini video.on').length === 6, null, { timeout: 8000 })
+        assert.equal(await page.evaluate(() => $('minimore').textContent), '+2')
+        await sleep(1000)
+        await page.screenshot({ path: path.join(compactDir, 'before-6minis-2waiting.png') })
+        await compactFeed(page, ids, ['s0'])
+        await page.waitForFunction(() => Minis.state().some(x => x.id === 's6') && !document.querySelector('.mini[data-id=s0]'), null, { timeout: 10000 })
+        await sleep(900)
+        assert.deepEqual(await page.evaluate(() => Minis.state().map(x => [x.id, x.slot])), [['s1', 0], ['s2', 1], ['s3', 2], ['s4', 3], ['s5', 4], ['s6', 5]], 'slots 0..5 are full in arrival order, no gap')
+        assert.deepEqual(await dist(), EXPECT, 'the six minis stand at the six slot distances')
+        assert.equal(await page.evaluate(() => $('minimore').textContent), '+1', '"+N" counts down by one')
+        await page.screenshot({ path: path.join(compactDir, 'after-6minis-1waiting.png') })
+        await compactFeed(page, ids, ['s0', 's1'])
+        await page.waitForFunction(() => Minis.state().some(x => x.id === 's7') && !document.querySelector('.mini[data-id=s1]'), null, { timeout: 10000 })
+        await sleep(900)
+        assert.deepEqual(await page.evaluate(() => Minis.state().map(x => [x.id, x.slot])), [['s2', 0], ['s3', 1], ['s4', 2], ['s5', 3], ['s6', 4], ['s7', 5]])
+        assert.deepEqual(await dist(), EXPECT)
+        assert.equal(await page.evaluate(() => $('minimore').textContent), '', 'nobody is waiting: no "+N"')
+        await page.close()
+      }
+      // (3) 一个走了、另一个正在 happy / 淡出：正在走的留在原位，只有还在干活的往内递补
+      {
+        const page = await boot()
+        await compactFeed(page, ['a', 'b', 'c'])
+        await page.waitForFunction(() => Minis.state().length === 3 && document.querySelectorAll('.mini video.on').length === 3, null, { timeout: 8000 })
+        await sleep(1000)
+        const before = await probe(page)
+        await page.evaluate(() => {
+          window.__samples = []
+          const tick = () => {
+            const body = $('body').getBoundingClientRect(), mainCx = body.left + body.width / 2
+            window.__samples.push({ cx: Object.fromEntries([...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(); return [el.dataset.id, r.left + SHEET.centerX * r.width / SHEET.w - mainCx] })) })
+            window.__raf = requestAnimationFrame(tick)
+          }
+          tick()
+        })
+        await compactFeed(page, ['a', 'b', 'c'], ['a'])
+        await sleep(1200)
+        await compactFeed(page, ['a', 'b', 'c'], ['a', 'b'])   // a 还在淡出时 b 也 done
+        await page.waitForFunction(() => !document.querySelector('.mini[data-id=a]') && document.querySelector('.mini[data-id=b]'), null, { timeout: 10000 })
+        await page.waitForFunction(() => !document.querySelector('.mini[data-id=b]'), null, { timeout: 10000 })
+        await sleep(900)
+        await page.evaluate(() => cancelAnimationFrame(window.__raf))
+        const samples = await page.evaluate(() => window.__samples)
+        const aGone = samples.findIndex(s => !('a' in s.cx)), bGone = samples.findIndex(s => !('b' in s.cx))
+        assert.ok(aGone > 0 && bGone > aGone, `a leaves before b (${aGone}, ${bGone})`)
+        for (const s of samples.slice(0, bGone)) assert.ok(Math.abs(s.cx.b - before.minis.b) <= .5, `b must not move while it is happy / fading (got ${s.cx.b}, was ${before.minis.b})`)
+        assert.ok(samples.slice(aGone, bGone).some(s => Math.abs(s.cx.c - before.minis.c) > 6 && Math.abs(s.cx.c + FIRST) > 6), 'c slides to slot 0 while b is still leaving')
+        for (const s of samples.slice(bGone)) assert.ok(Math.abs(s.cx.c + FIRST) <= 3, 'c stays at slot 0 once b is gone')
+        const after = await probe(page)
+        assert.ok(Math.abs(after.minis.c + FIRST) <= 3, `c sits at slot 0: ${after.minis.c}`)
+        await page.close()
+      }
+    }
+
     // ---- 6. 小角色姿态：reading → thinking（至少停 1 秒）→ happy 播一遍后消失 ----
     {
       const page = await boot()
@@ -534,6 +644,7 @@ function manifest() {
 
     // ---- 9. 截图：有焦点数据、6 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-6minis-2cards.png', 'minis-7.png', 'mockup-compare-4.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
+    for (const f of ['before-3minis.png', 'after-2minis.png', 'before-6minis-2waiting.png', 'after-6minis-1waiting.png']) assert.ok(fs.existsSync(path.join(previewDir, 'compact', f)), f)
     assert.deepEqual(errors, [])
     console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, idle (with random small actions) instead of delegating while only waiting on subagents, own work pose with subagents, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
