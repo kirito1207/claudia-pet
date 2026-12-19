@@ -22,8 +22,9 @@ namespace Claudia
                 ["notifyResults"] = Store.AppOn("notifyResults"), ["notifyWaiting"] = Store.AppOn("notifyWaiting"), ["notifyBackgroundOnly"] = Store.AppOn("notifyBackgroundOnly"),
                 ["physicsEnabled"] = PhysicsEnabled, ["ceilingBounce"] = CeilingBounce,
                 ["physics"] = PhysicsRanges.ToDictionary(k => k.Key, k => PhysicsValue(k.Key)), ["physicsRanges"] = PhysicsRangesForPage(),
+                ["language"] = Store.App.TryGetValue("language", out var lang) && lang is string ls ? ls : "auto", ["locale"] = Loc.Current,
                 ["hideHotkey"] = HideHotkey, ["hotkeyFailed"] = hotkeyFailed && isLeader,
-                ["hotkeys"] = new[] { new Dictionary<string, object> { ["id"] = "off", ["label"] = "不用快捷键" } }
+                ["hotkeys"] = new[] { new Dictionary<string, object> { ["id"] = "off", ["label"] = Loc.T("hotkey.off") } }
                     .Concat(HotkeyChoices.Select(h => new Dictionary<string, object> { ["id"] = h.id, ["label"] = h.label })).ToList(),
                 ["character"] = current,
                 ["characters"] = Characters().Select(c =>
@@ -75,7 +76,8 @@ namespace Claudia
                             return;   // 同上；解锁状态这一页自己已经改了
                         case "textLinked": Store.Settings["textLinked"] = !(value is bool lb) || lb; Store.SaveSettings(); ApplySizes(); break;
                         case "showName": Store.Settings["showName"] = on; Store.SaveSettings(); Js($"setShowName({(on ? "true" : "false")})"); break;
-                        case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;   // 共用设置：负责人重新注册
+                        case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;
+                        case "language": if (value is string lg) SetApp("language", lg); break;   // 共用设置：所有桌宠一起换   // 共用设置：负责人重新注册
                         case "quotaStyle":
                             if (value is string qs && (qs == "text" || qs == "bars" || qs == "off")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
                             break;
