@@ -804,7 +804,7 @@ class Pet:
                 return c
         return self.work_area(at_pointer=self.dragging)
 
-    def body_margins(self):
+    def known_body_margins(self):
         """窗口比人物大（头顶留着气泡的地方，左右也有空）：人物本体离窗口左、上、右边各多远（窗口像素）。
         本体 = 网页报来的能点到的区域里最大的那块。碰边、走到边都按本体算，不然头离屏幕顶还有一截就被弹回来
         （2026-11-17 用户说「上边的判定有问题」）。拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去"""
@@ -816,9 +816,12 @@ class Pet:
                 if best is None or r[2] * r[3] > best[2] * best[3]:
                     best = r
         if best is None:
-            return 0, 0, 0
+            return None   # 网页还没报过能点到的区域（刚启动、刚换页）：本体范围未知；要保存的位置、读回来的位置不能按 0 夹
         z = self.zoom()
         return max(0, round(best[0] * z)), max(0, round(best[1] * z)), max(0, round(self.w - (best[0] + best[2]) * z))
+
+    def body_margins(self):
+        return self.known_body_margins() or (0, 0, 0)
 
     def bounds(self):
         """窗口左上角能去的范围 (minX, minY, maxX, maxY)：人物本体不出工作区；脚底站在工作区底边上（名牌、额度要看得见）"""
@@ -837,9 +840,10 @@ class Pet:
         else:
             ax, ay, aw, ah = _workarea(QGuiApplication.primaryScreen())
             x, y = ax + aw - self.w - self.home_off_right(), ay + ah - self.h
-        ml, mt, mr = self.body_margins()
-        x = _clamp(x, ax - ml, ax + aw - self.w + mr)
-        y = _clamp(y, ay - mt, ay + ah - self.h)
+        if not isinstance(d, dict) or "x" not in d or "y" not in d or self.known_body_margins():   # 存下的位置：本体范围未知时先原样摆，网页报来后由 desktop_place 夹
+            ml, mt, mr = self.body_margins()
+            x = _clamp(x, ax - ml, ax + aw - self.w + mr)
+            y = _clamp(y, ay - mt, ay + ah - self.h)
         if initial:
             self.x, self.y = x, y
             self.shown = True
@@ -853,8 +857,8 @@ class Pet:
         if self.dragging or self.flying:
             self.update_motion_geometry()
             return
-        if not self.walking:
-            # 分辨率、任务栏变了，或者那块屏幕拔掉了：夹回看得见的地方
+        if not self.walking and self.known_body_margins():
+            # 分辨率、任务栏变了，或者那块屏幕拔掉了：夹回看得见的地方（本体范围未知时不夹）
             x0, y0, x1, y1 = self.bounds()
             x, y = _clamp(self.x, x0, x1), _clamp(self.y, y0, y1)
             if (x, y) != (self.x, self.y):
@@ -946,6 +950,8 @@ class Pet:
     def save_position(self):
         if not self.desktop_mode:
             self.save_follow_offsets()
+            return
+        if not self.known_body_margins():
             return
         x0, y0, x1, y1 = self.bounds()
         x, y = _clamp(self.x, x0, x1), _clamp(self.y, y0, y1)

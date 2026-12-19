@@ -254,10 +254,11 @@ namespace Claudia
         // 碰边、走到边、夹回看得见的地方都按人物本体算，不按窗口边，不然人离屏幕边还空着一截就被弹回来（同 Linux 版 body_margins）。
         // 本体 = 网页报来的能点到的区域里最大的那块；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去
         (int l, int t, int r)? motionMargins;
-        (int l, int t, int r) BodyMargins()
+        // 网页还没报过能点到的区域（刚启动、刚换页）时本体范围未知：返回 null；碰边的地方按 (0, 0, 0) 算，要保存的位置、读回来的位置不能按这个夹
+        (int l, int t, int r)? KnownBodyMargins()
         {
             if ((dragging || flying) && motionMargins.HasValue) return motionMargins.Value;
-            if (Host == null || hitRects == null || pageW <= 0) return (0, 0, 0);
+            if (Host == null || hitRects == null || pageW <= 0) return null;
             double[] best = null;
             foreach (var o in hitRects)
             {
@@ -266,11 +267,12 @@ namespace Claudia
                 try { v = new[] { Convert.ToDouble(a[0]), Convert.ToDouble(a[1]), Convert.ToDouble(a[2]), Convert.ToDouble(a[3]) }; } catch { continue; }
                 if (best == null || v[2] * v[3] > best[2] * best[3]) best = v;
             }
-            if (best == null) return (0, 0, 0);
+            if (best == null) return null;
             var z = Host.Width / pageW;   // 画布像素 → 窗口物理像素（同 UpdateHitRects）
             return (Math.Max(0, (int)Math.Round(best[0] * z)), Math.Max(0, (int)Math.Round(best[1] * z)),
                     Math.Max(0, (int)Math.Round(Host.Width - (best[0] + best[2]) * z)));
         }
+        (int l, int t, int r) BodyMargins() => KnownBodyMargins() ?? (0, 0, 0);
         /// <summary>把窗口左上角夹进 a：人物本体不出 a 的左、上、右边；脚底站在 a 的底边上（名牌、额度要看得见）</summary>
         void ClampToArea(Native.RECT a, int w, int h, ref int x, ref int y)
         {
@@ -281,17 +283,20 @@ namespace Claudia
 
         void PlaceHome() { if (desktopMode) PlaceOnDesktop(); else PlaceInClaude(); }
 
+        /// <summary>分辨率、任务栏位置变了，或者那块屏幕拔掉了：夹回看得见的地方。本体范围未知时不夹（启动时存下的位置等网页报来再夹）</summary>
+        void ClampDesktopWindow()
+        {
+            if (KnownBodyMargins() == null || !AreaRect(out var a) || !Native.GetWindowRect(hwnd, out var pr)) return;
+            int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top, x = pr.Left, y = pr.Top;
+            ClampToArea(a, w, h, ref x, ref y);
+            if (x != pr.Left || y != pr.Top) Native.MoveTo(hwnd, x, y);
+        }
+
         void DesktopPlace()
         {
             if (dragging || flying) { UpdateMotionGeometry(); return; }
             if (!shownInClaude) { PlaceOnDesktop(); UpdatePageHidden(); }
-            else if (!walking && AreaRect(out var a) && Native.GetWindowRect(hwnd, out var pr))
-            {
-                // 分辨率、任务栏位置变了，或者那块屏幕拔掉了：夹回看得见的地方
-                int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top, x = pr.Left, y = pr.Top;
-                ClampToArea(a, w, h, ref x, ref y);
-                if (x != pr.Left || y != pr.Top) Native.MoveTo(hwnd, x, y);
-            }
+            else if (!walking) ClampDesktopWindow();
             // 层级由全屏通知和前台切换来摆（Pet.Fullscreen）；另外每秒看一眼该不该让开：网页里点视频全屏、F11 时前台窗口没换，
             // 系统任务栏不在（MyDockFinder 之类）时全屏通知也不一定来。只量一下前台窗口，变了才动层级
             // 拖着、飞着时先不查（要从她往上翻一遍窗口，界面线程会顿一下，拖动就忽快忽慢；放下后马上补上，2026-11-27）
@@ -318,8 +323,10 @@ namespace Claudia
             Native.GetWindowRect(hwnd, out var pr);
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top, x, y;
             Native.RECT a;
+            var saved = false;
             if (Store.Settings.TryGetValue("desk", out var dv) && dv is Dictionary<string, object> d && d.ContainsKey("x") && d.ContainsKey("y"))
             {
+                saved = true;
                 x = Convert.ToInt32(d["x"]); y = Convert.ToInt32(d["y"]);
                 if (!FollowNative.WorkAreaAt(x + w / 2, y + h / 2, out a)) return;
             }
@@ -328,7 +335,8 @@ namespace Claudia
                 if (!FollowNative.WorkAreaAt(0, 0, out a, primary: true)) return;
                 x = a.Right - w - HomeOffRight; y = a.Bottom - h;
             }
-            ClampToArea(a, w, h, ref x, ref y);
+            // 存下的位置按人物本体夹；本体范围未知时先原样摆，网页报来后由 ClampDesktopWindow 夹
+            if (!saved || KnownBodyMargins() != null) ClampToArea(a, w, h, ref x, ref y);
             Native.MoveTo(hwnd, x, y);
             shownInClaude = true;
             UpdateDeskLayer();
@@ -337,7 +345,7 @@ namespace Claudia
         /// <summary>拖完松手、走完路、改完大小：夹回工作区里，记下位置</summary>
         void SaveDeskPosition()
         {
-            if (!AreaRect(out var a) || !Native.GetWindowRect(hwnd, out var pr)) return;
+            if (KnownBodyMargins() == null || !AreaRect(out var a) || !Native.GetWindowRect(hwnd, out var pr)) return;
             int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top, x = pr.Left, y = pr.Top;
             ClampToArea(a, w, h, ref x, ref y);
             if (x != pr.Left || y != pr.Top) Native.MoveTo(hwnd, x, y);
