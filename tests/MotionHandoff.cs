@@ -202,6 +202,7 @@ namespace Claudia
             var oldExeOf = FollowNative.ExeOfWindow;
             FollowNative.ExeOfWindow = h => exes.TryGetValue(h, out var e) ? e : null;   // fake windows belong to this test process: name them by hand
             var oldForeground = FollowNative.ForegroundWindow;
+            FollowNative.ForegroundWindow = () => IntPtr.Zero;   // PlaceHome and SwitchArea read the foreground window: with the real one a fake window that holds focus is recorded as the terminal, so no real window decides the result until a section sets its own
             var forms = new List<FakeClaude>();
             try
             {
