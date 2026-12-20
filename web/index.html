@@ -1,11 +1,15 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
+<html lang="zh-CN"><head><meta charset="utf-8">
 <style>
 @property --aura { syntax: '<color>'; inherits: true; initial-value: #ffd9b0; }
 /* --k：文字区域（气泡、名牌、额度）相对人物再放大多少，外壳调 setSizes 设；锁着时 1 */
 :root { --aura: #ffd9b0; --aura-o: .35; --k: 1; }
 html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-select: none; cursor: default;
-  font-family: -apple-system, "PingFang SC", sans-serif; }
+  font-family: var(--font); }
+/* 字体按界面语言排：简体、繁体各用自己的中文字体，英文先用 Segoe UI（Windows 上不写的话中文字体会拿去画英文） */
+:root:lang(zh-CN) { --font: -apple-system, "PingFang SC", sans-serif; }
+:root:lang(zh-TW) { --font: -apple-system, "PingFang TC", "Microsoft JhengHei UI", sans-serif; }
+:root:lang(en) { --font: "Segoe UI", -apple-system, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei UI", sans-serif; }
 /* 从下往上排：底栏（名牌 + 额度）固定高度贴着窗口底边，人物在它上面，气泡从人物头顶往上长。
    这样名牌开关、额度有几行、台词有多长，人物都不挪位置，额度也不会被长台词挤出窗口
    （Windows 上微软雅黑行高大，之前开着名牌、台词折两三行时额度会被挤出去） */
@@ -16,11 +20,11 @@ html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-
 #foot { min-height: calc(62px * max(1, var(--k))); flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
 #bubble { position: relative; z-index: 3; margin-bottom: calc(-10px * var(--k)); max-width: calc(228px * var(--k)); min-height: calc(18px * var(--k));
   margin-top: calc(4px * var(--k)); padding: calc(5px * var(--k)) calc(11px * var(--k)); border-radius: calc(12px * var(--k));
-  background: rgba(255,255,255,.95); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: #4a2418;
-  font-size: calc(13px * var(--k)); line-height: 1.35; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.12);
+  background: var(--bubble-bg, rgba(255,255,255,.95)); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: var(--bubble-fg, #4a2418);
+  font-size: calc(13px * var(--k)); line-height: 1.35; text-align: center; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgba(0,0,0,.12);
   transition: opacity .3s, transform .3s; }
 #bubble.hide { opacity: 0; transform: translateY(4px); }
-#stage { position: relative; width: 250px; height: 241px; transition: transform .32s ease, opacity .32s ease; }
+#stage { position: relative; isolation: isolate; width: 250px; height: 241px; transition: transform .32s ease, opacity .32s ease; }
 #stage.swap { transform: scale(.9) translateY(4%); opacity: 0; }
 #aura { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; margin: -120px 0 0 -120px;
   border-radius: 50%; opacity: var(--aura-o);
@@ -72,6 +76,21 @@ html.frozen *, html.frozen *::before, html.frozen *::after { animation-play-stat
 .scard.ask { animation: cardBounce .9s ease-in-out infinite; }
 @keyframes cardShake { 25% { translate: -4px 0; } 75% { translate: 4px 0; } }
 @keyframes cardBounce { 50% { translate: 0 -5px; } }
+/* 焦点会话：子代理小角色站在主角两侧（minis.js），其他在干活的会话缩成小卡片横排在她头顶上方（一排最多 4 张，多的「+N」） */
+#minis { position: absolute; inset: 0; pointer-events: none; }
+.mini { position: absolute; opacity: 0; transition: opacity .4s ease, left .35s ease; }
+.mini.on { opacity: 1; }
+.mini.behind { z-index: -1; }   /* 换到另一侧的这一滑从主角身后过（#stage 的 isolation 让 -1 落在舞台里：在光晕、影子、主角之下，不掉到窗口背后） */
+.mini video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; transition: opacity .18s ease; }
+.mini video.on { opacity: 1; }
+#minimore, #cardmore { padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.9); color: #4a2418;
+  font: bold 11px/16px sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.15); opacity: 0; transition: opacity .3s; }
+#minimore { position: absolute; transform: translateX(-50%); }
+#minimore.on, #cardmore.on { opacity: 1; }
+#cardmore:empty { display: none; }
+#cardrow { position: absolute; left: 0; right: 0; top: -4px; height: 46px; display: flex; justify-content: center; align-items: flex-end; gap: 3px; }
+.scard.row { position: relative; flex: none; width: 54px; height: 44px; transition: opacity .35s ease, transform .35s ease; }
+html.cardrow #bubble:not(.hide) { transform: translateY(calc(-14px * max(1, var(--k)))); }   /* 气泡底边伸进舞台 10 × k，字放大（k > 1）时上挪 14 × k，离小卡片行的缝随 k 变大，不会碰到 */
 #more { position: absolute; right: 2px; bottom: 6px; padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.9); color: #4a2418;
   font: bold 11px/16px sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.15); opacity: 0; transition: opacity .3s; }
 #more.on { opacity: 1; }
@@ -89,16 +108,21 @@ html.frozen *, html.frozen *::before, html.frozen *::after { animation-play-stat
 @keyframes leave { 0% { transform: none; } 100% { transform: translateX(28%) rotate(4deg); opacity: 0; } }
 @keyframes dash { 0%, 55% { transform: none; } 100% { transform: translateX(28%) rotate(4deg); opacity: 0; } }
 /* 名牌和额度不垫白底：透明背景，字带一圈白色描边，落在 Claude 窗口浅色、深色背景上都看得清 */
-#caption, #quota { --halo: calc(1px * var(--k)); text-shadow: 0 0 var(--halo) #fff, 0 0 calc(var(--halo) * 2) #fff, 0 0 calc(var(--halo) * 3) rgba(255,255,255,.9), 0 0 calc(var(--halo) * 4) rgba(255,255,255,.7); }
+#caption, #quota { opacity: var(--name-o, 1); --halo: calc(1px * var(--k)); text-shadow: 0 0 var(--halo) #fff, 0 0 calc(var(--halo) * 2) #fff, 0 0 calc(var(--halo) * 3) rgba(255,255,255,.9), 0 0 calc(var(--halo) * 4) rgba(255,255,255,.7); }
 #caption { margin-top: calc(-2px * var(--k)); padding: calc(2px * var(--k)) calc(9px * var(--k)); border-radius: calc(8px * var(--k)); background: transparent;
-  color: #6b4a3a; font-weight: 600; font-size: calc(11px * var(--k)); min-height: calc(14px * var(--k));
+  color: var(--name-fg, #6b4a3a); font-weight: 600; font-size: calc(11px * var(--k)); min-height: calc(14px * var(--k));
   max-width: calc(236px * var(--k)); box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #caption:empty { visibility: hidden; }
 html.no-name #caption { display: none; }
+/* 额度关掉：整块不显示（!important：压过 #quota.bars:not(:empty) 的 display: grid）。底栏有最小高度，人物位置不变；隐藏后点击穿过这块空位（见 hitRects） */
+/* 文字白边关掉：名牌和额度的字去掉那圈白色描边（和峰谷条上「现在」竖线的白框），不垫白 */
+html.no-halo #caption, html.no-halo #quota { text-shadow: none; }
+html.no-halo #quota .peaknow b { box-shadow: none; }
+html.no-quota #quota { display: none !important; }
 #quota { max-width: calc(236px * var(--k)); text-align: center; line-height: 1.35; margin-top: calc(2px * var(--k)); padding: calc(1px * var(--k)) calc(8px * var(--k));
-  border-radius: calc(7px * var(--k)); background: transparent; color: #6b4a3a; font-weight: 600; font-size: calc(10px * var(--k)); }
+  border-radius: calc(7px * var(--k)); background: transparent; color: var(--name-fg, #6b4a3a); font-weight: 600; font-size: calc(10px * var(--k)); }
 #quota:empty { display: none; }
-#quota div { white-space: nowrap; }
+#quota div { overflow-wrap: anywhere; }   /* 长一点的语言额度行折行，不被窗口裁掉；表格行（.qbar）各格自己不折行 */
 #quota.low { color: #c0392b; background: transparent; }
 #quota .notice { color: #6b4a3a; font-weight: 600; }   /* 重置提醒那一行：不跟着额度紧张变红 */
 /* 额度条样式（quota-bars.js）：每个额度一行——名字、条、已用百分比、重置时间（照 Claude 自己的样子显示用了多少）。
@@ -203,8 +227,9 @@ html.no-name #caption { display: none; }
   <div id="stage">
     <div id="aura"></div><div id="shadow"></div>
     <div id="impact"><div id="body"><img id="a" class="on"><img id="b"><img id="blink"><canvas class="sheet" id="sheetA"></canvas><canvas class="sheet" id="sheetB"></canvas><video class="sheet" id="videoA" muted playsinline preload="auto"></video><video class="sheet" id="videoB" muted playsinline preload="auto"></video></div></div>
+    <div id="minis"></div><div id="minimore"></div>
     <div id="fx"></div>
-    <div id="cards"><div id="more"></div></div>
+    <div id="cards"><div id="more"></div><div id="cardrow"><div id="cardmore"></div></div></div>
     <div id="poof"><i style="--dx:-60px;--dy:-30px"></i><i style="--dx:55px;--dy:-35px"></i><i style="--dx:-45px;--dy:40px"></i><i style="--dx:50px;--dy:35px"></i><i style="--dx:0;--dy:-60px"></i></div>
   </div>
   <div id="foot"><div id="caption"></div><div id="quota"></div></div>
@@ -221,8 +246,10 @@ addEventListener('error', e => {
 })
 addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage({ jsError: 'promise: ' + (e.reason?.message || e.reason) }))
 </script>
+<script src="i18n.js"></script>
 <script src="effects.js"></script>
 <script src="text-size.js"></script>
+<script src="appearance.js"></script>
 <script src="quota-bars.js"></script>
 <script src="dsh-physics.js"></script>
 <script src="pet-motion.js"></script>
@@ -230,14 +257,18 @@ addEventListener('unhandledrejection', e => window.chrome?.webview?.postMessage(
 <script src="click-sequence.js"></script>
 <script src="motion-mood.js"></script>
 <script src="tumble.js"></script>
+<script src="session-focus.js"></script>
 <script src="sheet-player.js"></script>
+<script src="minis.js"></script>
 <script>
 // Claudia 画面：由 Windows 外壳（Claudia.exe）调用这几个函数
 //   init(manifest)          角色清单（characters/*/character.json + 立绘）
 //   setCharacter(id)        设定角色（Claudia 只有 Claude 娘）
 //   applyCharState(id, s)   Claude 的工作状态（插件写的 claude-state.json）
 //   setQuota(id, q, at)     Claude 的额度（插件写的 claude-quota.json；at 是它的修改时间，秒）
-//   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）
+//   setAppearance(a)        外观：{ bubbleBg, bubbleBgOpacity, bubbleText, …, textHalo }，只含用户改过的项，缺项用 appearance.js 的默认值
+//   setQuotaStyle(s)        额度怎么显示：'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示
+//   setLanguage(locale)     界面语言 zh-CN / zh-TW / en（i18n.js）：台词、额度文字、<html lang> 一起换；没调过就按系统语言
 //   handleClick(kind)       单击 = pat（摸摸头），右键菜单「戳一下」= poke
 
 const MOTION = {
@@ -257,10 +288,7 @@ const MOTION = {
   fest_halloween: 'm-gift', fest_christmas: 'm-gift', fest_newyear: 'm-jump', fest_spring: 'm-gift', fest_lantern: 'm-gift',
   fest_dragonboat: 'm-gift', fest_midautumn: 'm-gift',
 }
-const LOCAL_LINES = {
-  idle: ['……', '在呢'], pat: ['嘿嘿', '（蹭蹭）'], surprised: ['诶？！'], hum: ['♪～'], stretch: ['伸个懒腰～'],
-  yawn: ['哈啊……'], sleeping: ['zZz'], tired: ['有点累了…'],
-}
+I18n.use(I18n.guess())   // 外壳的 setLanguage 到之前先按系统语言
 // 新加的姿态还没画立绘时，先用哪张顶上
 const POSE_FALLBACK = { pout: 'pat', compact: 'writing', sorry: 'listening', asking: 'listening', update: 'happy', bye: 'happy',
   busy_left: 'thinking', busy_right: 'thinking', swamped_left: 'busy_left', swamped_right: 'busy_right',
@@ -289,7 +317,12 @@ let lastActive = Date.now()
 const charState = {}, quota = {}, seenTool = {}, lastTrouble = {}
 
 const char = () => manifest.characters[charId]
-const linesOf = p => (char()?.lines && char().lines[p]) || LOCAL_LINES[p]
+// 台词：角色的 lineTables（characters/<id>/lines.<语言>.json：greeting、lines、clipLines）先找当前语言、再找 zh-CN；
+// 自己加的角色只有 character.json 里的 lines 也照用；最后是语言文件里 pet.localLines 的几句兜底
+const lineTable = (c, loc) => c?.lineTables?.[loc]
+function charLines(c, p) { return lineTable(c, I18n.current)?.lines?.[p] || lineTable(c, I18n.FALLBACK)?.lines?.[p] || c?.lines?.[p] || null }
+function charGreeting(c) { return lineTable(c, I18n.current)?.greeting || lineTable(c, I18n.FALLBACK)?.greeting || c?.greeting || '' }
+const linesOf = p => charLines(char(), p) || I18n.list('pet.localLines.' + p)
 function framesFor(p) {
   const c = char(); if (!c) return []
   for (let q = p, i = 0; q && i < 4; q = POSE_FALLBACK[q], i++) if (c.poses[q]) return c.poses[q]   // 没画的顺着替补往下找
@@ -334,7 +367,7 @@ setInterval(() => {
   const root = document.documentElement
   if (root.classList.contains('sheet-on') && !sheet && !sheetFront) {
     root.classList.remove('sheet-on')
-    window.chrome?.webview?.postMessage({ jsError: `sheet-on 残留已清除（姿态 ${pose}，在播翻页 ${!!flip}）` })
+    window.chrome?.webview?.postMessage({ jsError: `sheet-on leftover cleared (pose ${pose}, flip playing ${!!flip})` })
   }
 }, 2000)
 
@@ -355,6 +388,7 @@ function setFx(p, instant) {
 }
 let cutNext = false   // 为 true 时这次换图硬切、不交叉淡入（碰边后直接发火，见 tumbleAngryBack）
 function setPose(p, instant) {
+  p = focusMainPose(p)
   if (p === pose) return
   if (walking && p !== walking.pose) stopWalk()   // 走着走着换了别的状态：停下
   if (exiting && p !== exiting.pose) cancelExit()   // 离场动作演到一半被拖动、碰边等直接换走
@@ -401,7 +435,7 @@ function stopFlip() {
 }
 function startFlip(p, seq, instant) {
   // 系统要求减少动画时也照样翻页，和精灵图动画一样（2026-11-18 用户定：有动画的姿态一律播）。
-  // 2026-11-23 发现：Linux 桌面关了 GTK 动画（xsettings Gtk/EnableAnimations 0）时 WebKitGTK 报「减少动画」，派活只停在第一张
+  // 2026-11-23 发现：Linux 桌面关了 GTK 动画（xsettings Gtk/EnableAnimations 0）时 WebKitGTK 报「减少动画」，翻页动画只停在第一张
   if (seq.steps.length < 2) { showImage(seq.steps[0][0], instant); return }
   for (const [url] of seq.steps.slice(1)) new Image().src = url   // 先把后面几帧载进缓存，到点就能切
   document.documentElement.classList.add('flipping')   // 第一帧也硬切：从上一个姿态直接换过来（撞上 / 着地的那一下）
@@ -551,10 +585,20 @@ function quotaTier(q) {
   return left >= .8 ? 'quota_full' : left >= .5 ? 'quota_jingle' : left >= .25 ? 'quota_count' : left >= .1 ? 'quota_empty' : 'quota_broke'
 }
 
+// 外观（设置里的颜色、透明度）：只含用户改过的项，缺项用默认值；每项变成根元素上的一个 CSS 变量，样式里写的值就是默认值
+function setAppearance(raw) {
+  const a = Appearance.resolve(raw), root = document.documentElement.style
+  root.setProperty('--bubble-bg', Appearance.rgba(a.bubbleBg, a.bubbleBgOpacity))   // 气泡的底色带透明度；整个气泡的 opacity 是显示 / 隐藏用的，不能拿来调
+  root.setProperty('--bubble-fg', Appearance.rgba(a.bubbleText, a.bubbleTextOpacity))
+  // 名牌和额度一组：颜色只套主文字（快用完的红字、灰色小字、额度条保持原色）；透明度套整块，用元素的 opacity（它们不像气泡要靠 opacity 显示 / 隐藏）
+  root.setProperty('--name-fg', a.nameText)
+  root.setProperty('--name-o', String(a.nameTextOpacity))
+  document.documentElement.classList.toggle('no-halo', !a.textHalo)
+}
 // 名牌上的名字：设置里可以关掉（额度照常显示）
 function setShowName(on) { document.documentElement.classList.toggle('no-name', !on) }
 // 文字大小（设置里和人物大小分开调）：外壳交来人物大小、文字大小、锁没锁；这里定好文字区域放大多少（--k），
-// 把画布尺寸交回外壳去设窗口（窗口 = 画布 × 人物大小）。规则在 text-size.js；锁着时 k = 1，和以前一样
+// 把画布尺寸交回外壳去设窗口（窗口 = 画布 × 人物大小）。规则在 text-size.js；文字大小显示 100% 实际是 1.4 倍，锁着时 k = 1.4
 function setSizes(size, textSize, linked) {
   const L = TextSize.layout(size, TextSize.effectiveText(size, textSize, linked))
   document.documentElement.style.setProperty('--k', String(L.k))
@@ -646,6 +690,21 @@ function hitRects() {
   }
   return out
 }
+// 脚底到画布底边多远（画布像素）：窗口底下留给名牌、额度的底栏里没被文字占用的那段，外壳让脚往下贴（Pet.Follow.cs 的 ClampToArea）。
+// 量的是画布底边到最低的那个看得见的东西：名牌、额度都不显示时是人物脚底；显示时是最下面那行文字，再扣掉点击区域往外留的 4 像素，文字和它的点击区域都不超出窗口。
+// 额度行数一变，空位跟着变。人物用布局尺寸量（不含 CSS 变形、Q 弹），不然脚抬一下报的数跟着跳；名牌、额度不受变形影响，直接量包围盒
+function feetGap() {
+  const body = $('body'), stage = $('stage'), foot = $('foot')
+  const footBottom = toCanvas(foot.getBoundingClientRect()).top + foot.offsetHeight
+  for (const el of [$('quota'), $('caption')]) {
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue
+    const r = toCanvas(el.getBoundingClientRect())
+    if (r.height < 1) continue
+    return Math.max(0, Math.round(footBottom - r.top - r.height - 4))
+  }
+  return Math.max(0, Math.round(stage.offsetHeight - body.offsetTop - body.offsetHeight + foot.offsetHeight))
+}
 function scheduleHitRects() {
   if (hitFrame || !window.chrome?.webview) return
   clearTimeout(hitAnimationTimer)
@@ -655,10 +714,10 @@ function scheduleHitRects() {
     // 往外滑走的时候（退出的 leaving、「再见」动作的 m-dash）不报新位置：外壳按点击区域算人物本体、把她夹在工作区里，
     // 滑到边上会被当成出界拉回来，靠边退出时一卡一卡的（2026-11-26 用户反馈）。滑走时也不需要点到她；类名去掉后照常报
     if ($('stage').classList.contains('leaving') || $('body').classList.contains('m-dash')) return
-    const rects = hitRects(), key = JSON.stringify(rects)
+    const rects = hitRects(), gap = feetGap(), key = JSON.stringify([rects, gap])
     if (key !== lastHitRects) {
       lastHitRects = key
-      window.chrome.webview.postMessage({ hitRects: rects })
+      window.chrome.webview.postMessage({ hitRects: rects, feetGap: gap })
     }
     // CSS 变形和 Q 弹不改变布局尺寸，沿用原来的采样间隔，但只在动画期间由网页自己量。
     if (hitTransformElements.some(el => el.getAnimations().some(a => a.pending || a.playState === 'running' || bodyAnimations.has(a))))
@@ -670,6 +729,8 @@ const hitClasses = new MutationObserver(scheduleHitRects)
 for (const el of hitElements) hitResize.observe(el)
 for (const el of new Set([...hitElements, ...hitTransformElements, document.documentElement]))
   hitClasses.observe(el, { attributes: true, attributeFilter: ['class'] })
+// 名牌换字（空的名牌看不见、不算）、额度换内容时也重量：点击区域和脚下空位都跟着文字走
+for (const el of [$('caption'), $('quota')]) hitClasses.observe(el, { childList: true, characterData: true, subtree: true })
 addEventListener('resize', scheduleHitRects)
 // 手动退出前的告别：这句话钉住，退出前不让别的台词或清空盖掉
 let farewellLine = null
@@ -696,9 +757,13 @@ function say(line) {
   b.textContent = line
   b.classList.remove('hide')
 }
-// ---- 额度：Claude 的 5 小时 / 每周窗口（插件写 claude-quota.json）。'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）----
+// ---- 额度：Claude 的 5 小时 / 每周窗口（插件写 claude-quota.json）。'text' 文字（默认）/ 'bars' 额度条（quota-bars.js）/ 'off' 不显示 ----
 let quotaStyle = 'text'
-function setQuotaStyle(s) { quotaStyle = s === 'bars' ? 'bars' : 'text'; renderQuota() }
+function setQuotaStyle(s) {
+  quotaStyle = s === 'bars' ? 'bars' : 'text'
+  document.documentElement.classList.toggle('no-quota', s === 'off')
+  renderQuota()
+}
 function renderQuota() {
   const el = $('quota')
   el.style.gridTemplateColumns = ''
@@ -711,8 +776,8 @@ function renderQuota() {
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1
     if ($('foot').offsetHeight <= 62 * Math.max(1, k) + 0.5) return
   }
-  // 多个额度窗口用「｜」隔开，每个占一行，不在半中间折行
-  el.replaceChildren(...(q?.text || '').split(/\s*｜\s*/).filter(Boolean).map(t => {
+  // 多个额度窗口每个占一行，不在半中间折行
+  el.replaceChildren(...(q ? QuotaBars.lines(q) : []).map(t => {
     const line = document.createElement('div'); line.textContent = t; return line
   }))
   if (q?.text && q.note) { const n = document.createElement('div'); n.className = 'qnote'; n.textContent = q.note; el.append(n) }   // 多久前的数据
@@ -720,8 +785,8 @@ function renderQuota() {
 }
 // 临时动作（打招呼、开心、被摸头……）演完回到哪：AI 还在干活 / 等你回答就回到那个样子，
 // 不然一条要跑好几分钟的命令中途她演了个招呼，之后一直没有新事件，就会站着不动
-function restPose() {
-  if (aiActivity()) { const p = charState[charId].pose; return p === 'listening' ? 'thinking' : p }
+function restPose(shown = pose) {   // shown：当前画面上的姿态；子代理出现 / 收工换姿态时传 null（画面上的待机是等子代理播的，不是被兜底送回去的）
+  if (aiActivity(shown)) { const p = charState[charId].pose; return p === 'listening' ? 'thinking' : p }
   return 'idle'   // 额度低不再常驻「累了」（2026-11-25 用户定）：累了改成闲置随机动作，见 tiredFirst
 }
 // 这个角色有没有某个姿态的专属立绘
@@ -742,16 +807,17 @@ function applyLook(c) {
 function clipLines() {
   if (!sheet?.url || sheet.key) return null
   const name = decodeURIComponent(sheet.url.split('?')[0].split('/').pop()).replace(/\.[^.]+$/, '')
-  return char()?.clipLines?.[name] || null
+  const c = char()
+  return lineTable(c, I18n.current)?.clipLines?.[name] || lineTable(c, I18n.FALLBACK)?.clipLines?.[name] || c?.clipLines?.[name] || null
 }
 function show(p, urgent) {
   if (farewellLine !== null) return   // 正在道别：Claude 的工作事件先不打断
   if (p === 'idle') p = restPose()   // Claude 发来「闲着」时也要看额度：快用完了就是累的样子
-  if (!userShowing && p !== pose && pose === holdPose && Date.now() < holdUntil && !HOLD_BREAKERS.has(p)) {   // 派活的第一圈还没播完（holdFirstCycle）
-    clearTimeout(pending); pending = characterTimeout(() => show(p, true), holdUntil - Date.now()); return
-  }
+  const asked = p
+  p = focusMainPose(p)
   const wait = shownAt + DWELL - Date.now()
   clearTimeout(pending)
+  if (p === 'idle' && asked !== 'idle' && idleActionPlaying()) return
   if (!urgent && wait > 0) { pending = characterTimeout(() => show(p, true), wait); return }
   // 正在演离场动作（醒过来、收起零食……）：演完再换；又来了新状态就改成换到新的那个
   if (exiting) { exiting.next = () => show(p, true); return }
@@ -760,7 +826,6 @@ function show(p, urgent) {
   clearTimeout(revertTimer)
   if (p !== pose) {
     setPose(p)
-    holdUntil = userShowing ? 0 : Date.now() + holdMs(p); holdPose = p
     const lines = clipLines() || linesOf(p)
     say(lines ? pick(lines) : '')
   }
@@ -778,20 +843,15 @@ let exiting = null, exitTimer = null, exitedFrom = null   // exiting：{ pose, n
 const WAKE_RATE = 2
 function leaveVia(next, target = null, rate = 1) {
   const a = anim(pose)
-  if (menuThrough === pose) { menuThrough = null; return false }   // 菜单点播的整段被 Claude 的新状态打断：直接切过去，不演收尾（2026-11-26 用户定）
   if (!a?.exit || exiting || exitedFrom === pose || (target && a.exit.except?.includes(target))) return false
   if (document.documentElement.classList.contains('moving') || tumble || multi || farewellLine !== null) return false
   // exit.continue：不跳到 exit.from，从正在播的那一帧一直正着播到收尾结束（循环段播完这一轮、再接视频里原本的后半段），不跳帧、不倒放。
   // 用在循环段两头和收尾对不上的动作上（2026-11-23 有事问你：Wan 出片后半段整体偏了，跳过去会闪一下）。睡觉不用：点醒要马上醒
   const s = sheet, to = a.exit.to ?? (a.frames ?? SHEET.frames) - 1, p = pose
-  let from = a.exit.continue && s?.img && s.url && a.urls.includes(s.url) && s.frame < a.exit.from ? s.frame : a.exit.from
-  // exit.jump：循环段第 cycle[0] 帧起每一帧在循环末尾最像的那一帧（出片后逐帧比对算好）。停下时先跳过去，只跑完最后一小段再收尾，
-  // 不用把整圈跑完（2026-11-23 派活：循环 5.6 秒、两只布偶每圈都不一样，没法按固定圈长换算）
-  if (a.exit.jump && a.cycle && from >= a.cycle[0] && from <= a.cycle[1]) from = a.exit.jump[from - a.cycle[0]] ?? from
-  const fadeJump = !!(a.exit.jump && s?.img && from !== s.frame)   // 真的跳了：交叉淡入（sheet-player 的 playSheet）
+  const from = a.exit.continue && s?.img && s.url && a.urls.includes(s.url) && s.frame < a.exit.from ? s.frame : a.exit.from
   exiting = { pose: p, next }
   clearTimeout(revertTimer)
-  playSheet({ ...a, from, to, hold: null, cycle: null, loop: false, keepUrl: true, fadeJump, rate }, framesFor(p)[0])
+  playSheet({ ...a, from, to, hold: null, cycle: null, loop: false, keepUrl: true, rate }, framesFor(p)[0])
   clearTimeout(exitTimer)
   exitTimer = characterTimeout(() => {
     const e = exiting; exiting = null
@@ -803,30 +863,8 @@ function cancelExit() { if (!exiting) return; exiting = null; clearTimeout(exitT
 // 你点她、从右键菜单换动作：马上换，不等当前动作把收尾演完（2026-11-25 用户定：忙碌这种循环动作点了还在转圈，像没反应）。
 // Claude 那边的状态变化（干完活、转去思考……）照旧走 show，把收尾演完再换
 function showNow(p) {
-  cancelExit(); exitedFrom = pose; menuThrough = null; holdUntil = 0
-  userShowing = true
-  try { show(p, true) } finally { userShowing = false }
-}
-// ---- 派活这类动作的两条规矩（2026-11-26 用户定）----
-// holdFirstCycle：Claude 那边切到它以后，先完整播完一圈循环段（入场 + 一圈），这期间 Claude 的其他状态先等着、播完再换（换的时候照旧演收尾）；
-//   要你处理的（有事问你、哎呀）不等。你点她、右键菜单换动作也不等。
-// menu: 'full'：右键菜单点播时从头一直播到收尾结束再回待机（派活 10 秒），途中 Claude 来了新状态直接切走、不演收尾（leaveVia）
-let holdUntil = 0, holdPose = null, userShowing = false, menuThrough = null
-const HOLD_BREAKERS = new Set(['asking', 'oops'])
-function holdMs(p) { const a = anim(p); return a?.holdFirstCycle && a.cycle ? Math.round((a.cycle[1] + 1) / (a.fps || SHEET.fps) * 1000) + 300 : 0 }
-function playThrough(p) {
-  const a = anim(p)
-  if (a?.menu !== 'full' || pose !== p) return false
-  holdUntil = 0; menuThrough = p
-  const to = (a.frames ?? SHEET.frames) - 1
-  playSheet({ ...a, from: 0, to, cycle: null, loop: false, keepUrl: true }, framesFor(p)[0])
-  clearTimeout(revertTimer)
-  revertTimer = characterTimeout(() => {
-    if (pose !== p || menuThrough !== p) return
-    menuThrough = null; exitedFrom = p
-    show('idle', true)
-  }, Math.round((to + 1) / (a.fps || SHEET.fps) * 1000) + 150)
-  return true
+  cancelExit(); exitedFrom = pose
+  show(p, true)
 }
 
 // ---- Windows 外壳接口 ----
@@ -892,7 +930,7 @@ function setCharacter(id, quiet) {
     if (busy && s.pose === 'listening') thinkTimer = characterTimeout(() => show('thinking'), LISTEN_TO_THINKING)
     // 这个时段 / 节日还没打过招呼：演专属的登场动作；打过了就用平常那句（30 分钟冷却）
     if (quiet) say('')
-    else if (!timeGreet(id, busy)) say(greetDue(id) ? (c.greeting || `${c.name} 在这儿～`) : '')
+    else if (!timeGreet(id, busy)) say(greetDue(id) ? (charGreeting(c) || I18n.t('pet.greetingFallback', { name: c.name })) : '')
     renderQuota()
     // 新立绘加载好再淡入，避免先看到空白
     const reveal = () => stage.classList.remove('swap')
@@ -948,14 +986,14 @@ function timeGreet(id, busy) {
   const done = greetMemory()[id] || []
   // 能演：有静态立绘或者有动画（节日大多已经换成动画、没有静态图了）
   const playable = p => !!(c.poses?.[p] || (id === charId && anim(p)))
-  const has = p => playable(p) || !!c.lines?.[p]
+  const has = p => playable(p) || !!charLines(c, p)
   let p = null
   if (fest && !done.includes(festKey) && has('fest_' + fest)) p = 'fest_' + fest
   else if (!done.includes(slotKey) && has('greet_' + slot)) p = 'greet_' + slot
   if (!p) return false
   greetMemory(m => { m[id] = [...(m[id] || []).filter(k => k.includes(day) || k.includes(ymd(now))), slotKey, ...(fest ? [festKey] : [])] })
   greetedAt[id] = Date.now()
-  const line = pick(c.lines?.[p] || [c.greeting || ''])
+  const line = pick(charLines(c, p) || [charGreeting(c)])
   if (!busy && playable(p)) { show(p, true); say(line) }   // 正在干活时不打断，只说一句
   else say(line)
   return true
@@ -1215,6 +1253,7 @@ function currentSessions() {
   return Object.fromEntries(out)
 }
 function refreshMulti() {
+  if (refreshFocus()) return   // 有会话：按当前会话演，不走下面的四角卡片
   const map = currentSessions(), now = Date.now() / 1000
   const live = Object.entries(map).map(([sid, e]) => [sid, e, sessionKind(e, now)]).filter(x => x[2])
   const busy = live.filter(x => x[2] === 'work' || x[2] === 'ask').length
@@ -1386,7 +1425,142 @@ function endMulti() {
   motionMood.attempt()
 }
 
+// ---- 焦点会话（插件在会话状态里写 focus / subagents，见 session-focus.js、minis.js）----
+// 只要有会话，就不再按「两个以上在干活就手忙脚乱」演，改成：
+//   主角演「当前会话」的状态：有会话报告过焦点时，是最近一次点到、停够 0.5 秒的那个；一个都没报告过（插件新开的会话 focus 是 unknown、旧插件没有 focus 字段）时，是最近有动静的那个（会话状态的 ts）；
+//   这个会话有子代理时，子代理各是一个小角色站在两侧；主角自己在读、写、搜、跑命令就演那个工作姿态，只是在等子代理（派活，或思考而且有子代理在跑）就播待机、照常抽随机小动作；
+//   别的在干活 / 等回答的会话缩成小卡片，横排在她头顶上方（最多 4 张，多的「+N」）；换当前会话时三处一起换到新会话。
+// 没有任何会话时 focusView.on 是 false。
+const FOCUS_DEBOUNCE = 500
+const FOCUS_CARDS = 4
+const focusView = { on: false, sid: null, tracker: SessionFocus.create(FOCUS_DEBOUNCE), running: false, driven: null, feeding: false, cards: new Map(), order: [], timer: null }
+// 主角只在等子代理：当前会话自己的姿态是派活，或是思考而且有子代理在跑（子代理的数据晚一步到，派活不看有没有子代理）。
+// 这时她自己没做事：aiActivity 不算干活，播待机、照常抽随机小动作（间隔、开关、频率都是闲置设置的），子代理小角色站在两侧；
+// 她自己在读、写、搜、跑命令时照演那个工作姿态，小角色照常显示。焦点模式每秒刷新 lastActive，有会话时她不会睡着
+function waitingOnSubagents() {
+  const p = charState[charId]?.pose
+  return p === 'delegating' || (focusView.on && focusView.running && p === 'thinking')
+}
+// 派活（原片里自带两个固定的小布偶）播待机；等子代理时的思考也是待机
+function focusMainPose(p) {
+  return p === 'delegating' || (p === 'thinking' && waitingOnSubagents()) ? 'idle' : p
+}
+// 正在演的随机小动作 / 走路：演完自己回待机，等子代理时来的思考 / 派活事件不打断它
+const idleActionPlaying = () => !!(transientMs(pose) || walking)
+// 同一个事件的去重：只看姿态和事件，不看 ts（插件每次焦点变化也会刷新 ts，不能当成新事件重演）
+const focusKey = s => `${s.pose}:${s.event || ''}`
+// 外壳从 claude-state.json 交来的状态：只收当前会话写的；和会话文件里同一个事件只演一次（claude-state 多带 after，要补上）
+function focusAccepts(s) {
+  if (!s.sid || s.sid !== focusView.sid) return false
+  const d = focusView.driven
+  if (d && d.sid === s.sid && d.key === focusKey(s) && !(s.after && !d.after)) return false
+  focusView.driven = { sid: s.sid, key: focusKey(s), kind: sessionKind(s, Date.now() / 1000) || 'work', after: !!s.after }
+  return true
+}
+function normalizeSubagents(list) {
+  if (!Array.isArray(list)) return []
+  const out = [], seen = new Set()
+  for (const x of list) {
+    const id = x && (typeof x.id === 'string' || typeof x.id === 'number') ? String(x.id) : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, pose: typeof x.pose === 'string' && x.pose ? x.pose : 'thinking', done: x.done === true })
+  }
+  return out
+}
+function refreshFocus() {
+  clearTimeout(focusView.timer)
+  if (!charId) return false
+  const map = currentSessions(), now = Date.now(), nowS = now / 1000
+  const r = focusView.tracker.observe(Object.entries(map), now)
+  if (!r.on) { if (focusView.on) endFocus(); return false }
+  if (!focusView.on) startFocus()
+  focusView.timer = setTimeout(refreshFocus, r.wait > 0 ? Math.min(1000, r.wait + 20) : 1000)
+  if (farewellLine !== null) return true
+  lastActive = Date.now()
+  const sid = r.sid, e = sid ? map[sid] : null, kind = e ? sessionKind(e, nowS) : null
+  const switched = sid !== focusView.sid
+  const wasWaiting = waitingOnSubagents()
+  focusView.sid = sid
+  const subs = normalizeSubagents(e?.subagents)
+  focusView.running = subs.some(x => !x.done)
+  Minis.sync(subs)
+  focusDrive(sid, e, kind, switched, nowS)
+  if (wasWaiting !== waitingOnSubagents() && !switched) handBack()
+  focusCards(map, sid, nowS)
+  return true
+}
+// 主角演当前会话：换了会话就马上换过去；同一个会话里只在出现新事件时演，闲下来（卡住 / 过期）回待机
+function focusDrive(sid, e, kind, switched, nowS) {
+  const key = e && kind ? focusKey(e) : 'idle'
+  const d = focusView.driven
+  if (!switched && d && d.sid === sid && d.key === key) return
+  const prev = d
+  focusView.driven = { sid, key, kind, after: false }
+  if (!switched && !kind && prev?.sid === sid && (prev.kind === 'done' || prev.kind === 'error')) return   // 开心 / 出错的短动作自己会退回去
+  const s = kind ? { ...e, sid } : { pose: 'idle', event: '', tool: '', ts: nowS, sid }
+  if (switched) {
+    s.event = ''
+    charState[charId] = s
+    clearTimeout(thinkTimer); clearTimeout(revertTimer)
+    watchStuck()
+    exitedFrom = pose   // 换会话不等她把上一个动画的收尾演完
+    show(s.pose, true)
+    motionMood.attempt()   // 换到闲着的会话：晃出来还没发作的火气这时可以发作
+  } else {
+    focusView.feeding = true
+    try { applyCharState(charId, s) } finally { focusView.feeding = false }
+  }
+}
+function startFocus() {
+  if (multi) endMulti()
+  if (demo) { const p = pose; pose = null; demoCards(); pose = p }
+  focusView.on = true
+  focusView.sid = null; focusView.driven = null
+}
+function endFocus() {
+  clearTimeout(focusView.timer)
+  const wasWaiting = waitingOnSubagents()
+  focusView.on = false; focusView.sid = null; focusView.driven = null; focusView.running = false
+  Minis.clear()
+  focusCards({}, null, 0)
+  if (wasWaiting && !waitingOnSubagents()) handBack()
+}
+// 子代理出现 / 收工：主角在待机和手上的活之间换过去（正在演的小动作不打断，演完自己回待机）
+function handBack() {
+  const back = restPose(null)
+  if (back !== pose && !(back === 'idle' && idleActionPlaying())) show(back, true)
+}
+// 其他在干活 / 等你回答的会话：小卡片横排在头顶上方，先来的在前
+function focusCards(map, sid, nowS) {
+  const live = Object.entries(map).filter(([k, e]) => k !== sid && ['work', 'ask'].includes(sessionKind(e, nowS)))
+  for (const [k] of live) if (!focusView.order.includes(k)) focusView.order.push(k)
+  focusView.order = focusView.order.filter(k => live.some(x => x[0] === k))
+  const shown = focusView.order.slice(0, FOCUS_CARDS), row = $('cardrow')
+  for (const [k, c] of focusView.cards) if (!shown.includes(k)) { c.el.classList.remove('on'); setTimeout(() => c.el.remove(), 400); focusView.cards.delete(k) }
+  for (const k of shown) {
+    const e = map[k]
+    let c = focusView.cards.get(k)
+    if (!c) {
+      c = { el: document.createElement('div'), pose: null, shownAt: 0 }
+      c.el.className = 'scard row'; c.el.dataset.sid = k; c.el.innerHTML = '<svg></svg><div class="badge">✓</div>'
+      focusView.cards.set(k, c)
+      row.insertBefore(c.el, $('cardmore'))
+      requestAnimationFrame(() => c.el.classList.add('on'))
+    }
+    c.el.classList.toggle('ask', sessionKind(e, nowS) === 'ask')
+    setCardPose(c, e.pose)
+  }
+  const inDom = [...row.querySelectorAll('.scard')].map(el => el.dataset.sid).filter(k => shown.includes(k))
+  if (inDom.join() !== shown.join()) for (const k of shown) row.insertBefore(focusView.cards.get(k).el, $('cardmore'))
+  const extra = focusView.order.length - shown.length
+  $('cardmore').textContent = extra > 0 ? `+${extra}` : ''
+  $('cardmore').classList.toggle('on', extra > 0)
+  document.documentElement.classList.toggle('cardrow', shown.length > 0)
+}
+
 function applyCharState(id, s) {
+  if (id === charId && focusView.on && !focusView.feeding && !focusAccepts(s)) return   // 焦点模式：别的会话写的状态不管她
   charState[id] = s
   if (id !== charId || !s.pose) return
   clickSequence.cancel()
@@ -1453,6 +1627,12 @@ function applyQuota(id) {
   if (tier) quotaTierSeen = tier
 }
 
+// 外壳调：界面语言换了（设置里切、或者第一次按系统语言定）。额度文字是页面按语言拼的，用原始数据重算一遍；台词下一句起就是新语言
+function setLanguage(loc) {
+  I18n.use(loc)
+  for (const id of Object.keys(quotaRaw)) applyQuota(id)
+}
+
 // x、y：外壳交来的点击位置（网页坐标）；Claudia 用不到，保留参数是为了和外壳的调用方式一致
 function handleClick(kind, x, y) {
   lastActive = Date.now()
@@ -1466,10 +1646,10 @@ function performClick(kind, x, y) {
   if (pose === 'snack' && anim('snack_caught')) { if (!exiting) show('snack_caught', true); return }   // 偷吃时被你点到 = 被抓包（已经在收起零食就算了）
   if (pose === 'sleeping') {   // 点醒：先演醒过来（有离场动作时），再站回待机
     if (exiting) return
-    say('唔…你回来啦')
-    const wake = () => { show('idle', true); say('唔…你回来啦') }
+    say(I18n.t('pet.wake'))
+    const wake = () => { show('idle', true); say(I18n.t('pet.wake')) }
     // 醒来那段原速要 3.6 秒才站好，点醒时放 2 倍（2026-11-27 用户定）；自己醒（Claude 来活）照原速
-    if (!leaveVia(wake, null, WAKE_RATE)) { show('yawn', true); say('唔…你回来啦') }
+    if (!leaveVia(wake, null, WAKE_RATE)) { show('yawn', true); say(I18n.t('pet.wake')) }
     return
   }
   if (kind === 'pat' && (sulking || angerNow() >= ANGER_AT.annoyed)) { coaxHer(); return }   // 生着气的时候摸她 = 哄她
@@ -1602,9 +1782,9 @@ function resolveMotionMood() {
     if (context === 'work') motionMood.afterWork = true
     if (motionMood.contextSaid !== context) {
       motionMood.contextSaid = context
-      if (context === 'multi') { complain('shakeMulti', ['我已经够乱了！']); wobbleCards() }
-      else if (context === 'asking') { if (pose !== 'asking') show('asking', true); complain('shakeAsk', ['别晃啦，快回答我呀！']) }
-      else complain('shakeWork', ['别晃啦，我在干活呢！'])
+      if (context === 'multi') { complain('shakeMulti'); wobbleCards() }
+      else if (context === 'asking') { if (pose !== 'asking') show('asking', true); complain('shakeAsk') }
+      else complain('shakeWork')
     }
     return // Work and unanswered questions retain priority; keep the emotion for later.
   }
@@ -1625,20 +1805,21 @@ function resumeWork() {
   shownAt = Date.now()
 }
 // AI 现在在干嘛：'asking'（等你回答）/ 'work'（干活）/ null（闲着）。看 AI 写来的最新状态，太久没动静的不算
-function aiActivity() {
+function aiActivity(shown = pose) {
   const s = charState[charId]
   if (!s?.pose || Date.now() / 1000 - (s.ts || 0) > STUCK_AFTER / 1000) return null
-  if (pose === 'idle' || pose === 'sleeping' || pose === 'tired') return null   // 卡住的状态被兜底送回待机了
+  if (waitingOnSubagents()) return null   // 只是在等子代理：她自己没做事，随机小动作照常抽
+  if (shown === 'idle' || shown === 'sleeping' || shown === 'tired') return null   // 卡住的状态被兜底送回待机了
   if (s.pose === 'asking') return 'asking'
   return NOT_WORKING.has(s.pose) ? null : 'work'
 }
 // 抱怨一句：同一种 4 秒内只说一次，3.5 秒后收起
 const complainedAt = {}
 let complainTimer = null, wobbleTimer = null, shakingUntil = 0
-function complain(key, fallback) {
+function complain(key) {
   if (Date.now() - (complainedAt[key] || 0) < 4000) return
   complainedAt[key] = Date.now()
-  const line = pick(linesOf(key) || fallback)
+  const line = pick(linesOf(key) || [''])
   say(line)
   clearTimeout(complainTimer)
   complainTimer = setTimeout(() => { if ($('bubble').textContent === line) say('') }, 3500)
@@ -1693,7 +1874,7 @@ function tumbleHit(m) {
   if (!kind) return
   tumbled = true
   const context = moodContext()
-  if (context === 'asking') { complain('tumbleAsk', ['好痛…']); return }
+  if (context === 'asking') { complain('tumbleAsk'); return }
   clearTimeout(pending); clearTimeout(revertTimer)
   // 被晃出火气（或正在赌气）时说生气版台词（bonkAngry …），和爬起来之后的发火接得上
   // angryEnd：演完会直接发火（tumbleAngryBack）。撞完后火气等着发作、不再衰减，这时算的到演完都成立
@@ -1848,7 +2029,7 @@ function idleTick() {
 }
 // 累了（2026-11-25 用户定）：只在闲置随机动作里。5 小时或本周额度剩 15% 以下时，每次抽动作有 1/3 是「累了」（其余 2/3 从别的动作里抽）；
 // 平时就是「Claude 梗」组里的普通一员。工作中的姿态不受影响（随机动作本来只在闲着时抽）
-function quotaLow15() { return (quota[charId]?.bars || []).some(b => (b.label === '5小时' || b.label === '本周') && b.left <= .15) }
+function quotaLow15() { return (quota[charId]?.bars || []).some(b => (b.kind === 'five_hour' || b.kind === 'seven_day') && b.left <= .15) }
 function tiredFirst(available) {
   if (!available.includes('tired') || !quotaLow15()) return false
   if (Math.random() < 1 / 3) return true

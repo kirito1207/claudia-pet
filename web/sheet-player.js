@@ -51,7 +51,7 @@ function stopSheetClock(s) {
 }
 function startSheetClock(s, draw) {
   if (!s || s.timer !== null || pageHidden || !sheetCanAdvance(s)) return
-  const period = 1000 / ((s.fps || SHEET.fps) * (s.rate || 1))   // 每个动画可以有自己的帧率（animations[].fps；派活按 15 帧，2026-11-24）；rate：这一次放快几倍
+  const period = 1000 / ((s.fps || SHEET.fps) * (s.rate || 1))   // 每个动画可以有自己的帧率（animations[].fps，例如忙碌 15 帧）；rate：这一次放快几倍
   let due = performance.now() + period
   const tick = () => {
     const now = performance.now()
@@ -95,23 +95,6 @@ function playSheet(a, still, key = null) {
   // 原来每次都重新读、重新解码（约 0.3 秒，画面停在半路）再交叉淡入，走路收尾、睡醒、收起零食、点击重播时看着是卡一下、叠个重影再换掉（2026-11-07 用户反馈向左跑收尾生硬）
   const prev = sheet
   if (prev?.img && prev.asset === asset && prev.key === key && sheetFront === prev.canvas && !prev.cancelLoad) {
-    // 收尾时跳到循环里最像的那一帧（exit.jump）：换到另一块画布上画、两块交叉淡入，不硬切——
-    // 派活的小人一直在跑，最像的帧也和当前帧差相邻两帧的三倍，硬切会闪一下（2026-11-26）。两块画布共用这份解好的图，不重新解码
-    if (a.fadeJump) {
-      const img = prev.img
-      prev.img = null   // 交给新的这份；淡出的那块只留最后画出来的画面
-      fadeOut(prev)
-      sheet = s; s.img = img
-      clearTimeout(sheetReleaseTimer)
-      sheetDraw()
-      s.canvas.classList.add('on'); prev.canvas.classList.remove('on')
-      sheetFront = s.canvas
-      updateAnimationTimers()
-      sheetShown()
-      if (still) setTimeout(() => { if (sheet === s) showImage(still, true) }, 450)
-      setTimeout(() => { if (fading === prev) { endFade(); prev.canvas.width = 1; prev.canvas.height = 1 } }, 220)
-      return
-    }
     stopSheetClock(prev); prev.cancelLoad?.()
     Object.assign(s, { canvas: prev.canvas, img: prev.img, layoutVersion: prev.layoutVersion, dpr: prev.dpr })
     prev.img = null   // 交给新的这份，别在 disposeSheet 里关掉
@@ -301,6 +284,7 @@ function dropVideo(url) {
 function videosInUse() {
   const used = new Set()
   for (const s of [sheet, fading]) if (s?.video && s.canvas?.tagName === 'VIDEO' && s.canvas.src) used.add(s.canvas.src)
+  if (typeof Minis !== 'undefined') for (const src of Minis.srcsInUse()) used.add(src)   // 子代理小角色（minis.js）挂着的
   return used
 }
 function trimVideos() {
@@ -356,7 +340,7 @@ function playVideo(a, s, url, still) {
   const prev = sheet
   s.video = true; s.asset = url
   // 还是正在播的这段视频：直接跳到新的起点接着播（离场动作、点击重播）
-  if (prev?.video && prev.img && prev.asset === url && prev.key === s.key && sheetFront === prev.canvas && !prev.cancelLoad && !a.fadeJump) {   // fadeJump：换另一个 <video> 交叉淡入，见 playSheet
+  if (prev?.video && prev.img && prev.asset === url && prev.key === s.key && sheetFront === prev.canvas && !prev.cancelLoad) {
     Object.assign(s, { canvas: prev.canvas, img: prev.img, layoutVersion: prev.layoutVersion, dpr: prev.dpr })
     prev.img = null
     sheet = s
@@ -429,7 +413,7 @@ function watchVideoErrors(v) {   // 第一次用这个 <video> 时挂上（本�
 function videoTrouble(s, why) {
   if (sheet !== s || !s.video || s.recovering) return
   const tries = (s.tries || 0) + 1
-  window.chrome?.webview?.postMessage({ videoError: `${decodeURIComponent(s.asset.split('/').pop())} ${why}（第 ${tries} 次）` })
+  window.chrome?.webview?.postMessage({ videoError: `${decodeURIComponent(s.asset.split('/').pop())} ${why} (try ${tries})` })
   const r = s.replay
   const idle = anim('idle')
   if (tries > 2 || !r) {

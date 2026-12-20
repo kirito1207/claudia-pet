@@ -110,9 +110,9 @@ namespace Claudia
         public static string FreePetId(Func<string, bool> usable) => PetIds.FirstOrDefault(usable);
 
         // ---- 所有桌宠共用的设置（2026-11-27）----
-        // 隐藏快捷键、三项任务通知、鼠标穿透、待在桌面上时的层级不跟着某一只走：放在 app.json。第一次从原来第一只的设置里搬过来
+        // 隐藏快捷键、三项任务通知、鼠标穿透、待在桌面上时的层级、界面语言不跟着某一只走：放在 app.json。第一次从原来第一只的设置里搬过来
         static string AppFile => Path.Combine(Data, "app.json");
-        static readonly string[] AppKeys = { "hideHotkey", "notifyResults", "notifyWaiting", "notifyBackgroundOnly", "clickThrough", "deskLayer", "checkUpdates" };
+        static readonly string[] AppKeys = { "hideHotkey", "notifyResults", "notifyWaiting", "notifyBackgroundOnly", "clickThrough", "deskLayer", "checkUpdates", "language" };
         public static Dictionary<string, object> App = new Dictionary<string, object>();
         public static void LoadApp()
         {
@@ -125,6 +125,8 @@ namespace Claudia
             }
             App = d;
         }
+        /// <summary>只读 app.json、不迁移也不写文件：--ensure / --mcp / --connect 这些不开界面的入口取语言用</summary>
+        public static void PeekApp() => App = ReadJson(AppFile) ?? new Dictionary<string, object>();
         public static bool SaveApp(Dictionary<string, object> d = null)
         {
             try { WriteJson(AppFile, d ?? App); return true; } catch (Exception e) { Log("保存共用设置失败: " + e.Message); return false; }
@@ -134,7 +136,7 @@ namespace Claudia
         public static bool SetApp(string key, string text, out string error)
         {
             object value;
-            error = "这一项设置没认出来";
+            error = Loc.T("err.settingUnknown");
             if (key == "notifyResults" || key == "notifyWaiting" || key == "notifyBackgroundOnly" || key == "clickThrough" || key == "checkUpdates")
             {
                 if (text != "true" && text != "false") return false;
@@ -142,9 +144,11 @@ namespace Claudia
             }
             else if (key == "hideHotkey" && (text == "p" || text == "h" || text == "off")) value = text;
             else if (key == "deskLayer" && (text == "top" || text == "yield" || text == "normal")) value = text;
+            else if (key == "vscodeFollow" && Array.IndexOf(VsCodeFollows, text) >= 0) value = text;
+            else if (key == "language" && Loc.IsSetting(text)) value = text;
             else return false;
             var next = new Dictionary<string, object>(App) { [key] = value };
-            if (!SaveApp(next)) { error = "设置没能保存，还是原来的样子"; return false; }
+            if (!SaveApp(next)) { error = Loc.T("err.settingNotSaved"); return false; }
             App = next; error = "";
             return true;
         }
@@ -152,7 +156,13 @@ namespace Claudia
         public static bool AppOn(string key) => App.TryGetValue(key, out var v) && v is bool b ? b : key != "clickThrough";
 
         // ---- 设置 ----
+        /// <summary>每只的「待在哪」（settings 的 mode）：Claude 窗口里 / 桌面上 / 终端机窗口里。不认识的当 Claude 窗口里</summary>
+        public static readonly string[] PetModes = { "claude", "desktop", "terminal" };
+        public static string NormalizeMode(string mode) => Array.IndexOf(PetModes, mode) >= 0 ? mode : "claude";
         public static Dictionary<string, object> Settings = new Dictionary<string, object>();
+        /// <summary>待在终端机窗口里时 VS Code 怎么算（共用设置 vscodeFollow）：panel 只要终端区域（默认）/ window 整个窗口 / off 不算终端机</summary>
+        public static readonly string[] VsCodeFollows = { "panel", "window", "off" };
+        public static string VsCodeFollow => App.TryGetValue("vscodeFollow", out var v) && v is string s && Array.IndexOf(VsCodeFollows, s) >= 0 ? s : "panel";
         static string SettingsFile => Path.Combine(PetDir, "settings.json");
         public static void LoadSettings()
         {
@@ -161,7 +171,7 @@ namespace Claudia
             {
                 // 新来的一只：先照第一只的设置（大小、手感这些），位置、待在哪、名字用自己的
                 own = ReadJson(Path.Combine(Data, "settings.json")) ?? new Dictionary<string, object>();
-                foreach (var k in new[] { "follow", "desk", "mode", "names" }) own.Remove(k);
+                foreach (var k in new[] { "follow", "followTerminal", "desk", "mode", "names" }) own.Remove(k);
             }
             Settings = own ?? new Dictionary<string, object>();
             if (!(Settings.TryGetValue("names", out var n) && n is Dictionary<string, object>)) Settings["names"] = new Dictionary<string, object>();
@@ -446,7 +456,20 @@ namespace Claudia
             info["poses"] = poses; info["blink"] = blink; info["blinkBase"] = blinkBase;
             info["sheets"] = sheets;
             info["videos"] = videos;
+            info["lineTables"] = LineTables(dir);
             return info;
+        }
+
+        /// <summary>角色的台词表 characters\<id>\lines.<语言>.json，按语言交给网页；缺哪种语言的文件就跳过那一种</summary>
+        static Dictionary<string, object> LineTables(string dir)
+        {
+            var tables = new Dictionary<string, object>();
+            foreach (var locale in Loc.Locales)
+            {
+                var table = ReadJson(Path.Combine(dir, "lines." + locale + ".json"));
+                if (table != null) tables[locale] = table;
+            }
+            return tables;
         }
 
         public static Dictionary<string, object> Manifest()

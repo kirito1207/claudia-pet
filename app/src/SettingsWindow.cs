@@ -27,11 +27,12 @@ namespace Claudia
         public event Action Closed;
 
         /// <summary>page：设置页 settings.html</summary>
-        public SettingsWindow(Pet pet, CoreWebView2Environment env, string page = "settings.html", string title = Store.AppName + " 设置", double width = 560, double height = 780)
+        public SettingsWindow(Pet pet, CoreWebView2Environment env, string page = "settings.html", string title = null, double width = 560, double height = 780)
         {
             this.pet = pet;
+            customTitle = title;
             web = new WebView2();
-            window = new Window { Title = title, Width = width, Height = WindowSize.FitHeight(height), MinWidth = 420, Content = web, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            window = new Window { Title = customTitle ?? Loc.T("settings.title"), Width = width, Height = WindowSize.FitHeight(height), MinWidth = 420, Content = web, WindowStartupLocation = WindowStartupLocation.CenterScreen };
             window.Closed += (_, __) => Closed?.Invoke();
             window.Loaded += async (_, __) =>
             {
@@ -51,6 +52,10 @@ namespace Claudia
                 web.CoreWebView2.Navigate(Store.PageUrl(page));
             };
         }
+
+        readonly string customTitle;   // null = 标题跟着界面语言走（settings.title）
+        /// <summary>界面语言换了：已经开着的窗口换标题</summary>
+        public void Retitle() { if (customTitle == null) window.Title = Loc.T("settings.title"); }
 
         bool loaded; string pendingTab;
         /// <summary>切到某个标签页（「新功能」卡片的「去看看」）；页面还没加载完就等加载完再切</summary>

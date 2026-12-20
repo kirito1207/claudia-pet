@@ -134,7 +134,7 @@ namespace Claudia
         public static string S(Dictionary<string, object> m, string k) => m != null && m.TryGetValue(k, out var v) ? v as string : null;
         public static int I(Dictionary<string, object> m, string k) => m.TryGetValue(k, out var v) && v is int n ? n : 0;
         public static Dictionary<string, object> Info(string name, string mode) =>
-            new Dictionary<string, object> { ["name"] = name ?? "", ["mode"] = mode == "desktop" ? "desktop" : "claude" };
+            new Dictionary<string, object> { ["name"] = name ?? "", ["mode"] = Store.NormalizeMode(mode) };
         public static Dictionary<string, object> InfoFromSettings(Dictionary<string, object> s) =>
             Info(s.TryGetValue("names", out var nv) && nv is Dictionary<string, object> names && names.TryGetValue("claude", out var cn) ? cn as string : "",
                 S(s, "mode"));
@@ -506,28 +506,28 @@ namespace Claudia
         {
             reply = reply ?? ((ok, error) => { if (!ok && !string.IsNullOrEmpty(error)) host.HubNotice(error); });
             if (!rosterKnown && (op == "add" || op == "leave" || (op == "pet" && action == "dismiss")))
-            { reply(false, "还没读到多开名单，等一下再试"); return; }   // 这几样要改名单：没读到就改会把别的几只冲掉
+            { reply(false, Loc.T("hub.rosterUnknown")); return; }   // 这几样要改名单：没读到就改会把别的几只冲掉
             var ids = Members();
             switch (op)
             {
                 case "add":
-                    if (ids.Count >= Store.MaxPets) { reply(false, $"已经有 {ids.Count} 只了，家里住不下啦"); return; }
+                    if (ids.Count >= Store.MaxPets) { reply(false, Loc.T("hub.full", ("count", ids.Count))); return; }
                     // 刚送走的那只还在挥手、占着它的编号：跳过还在跑的编号，不然新进程拿不到锁、起不来；都被占着就先不加
                     var now = Environment.TickCount;
                     var fresh = Store.FreePetId(i => !ids.Contains(i) && !host.HubRunning(i) && adds.Free(i, now, AddWaitMs));
-                    if (fresh == null) { reply(false, "刚送走的那只还在挥手，等它走了再试"); return; }
+                    if (fresh == null) { reply(false, Loc.T("hub.slotBusy")); return; }
                     // 这个编号以前用过、又送走了：旧设置不留给新来的（main 的设置在最上层，不删）
                     if (fresh != "main") try { var old = Path.Combine(Store.Data, "pets", fresh, "settings.json"); if (File.Exists(old)) File.Delete(old); } catch { }
                     var token = adds.Begin(fresh, reply);   // 报到了才写进名单、才回话
                     // 它连上来报到之前名单就先按要它待的地方显示（不然先显示成默认的 Claude 窗口里，报到后才跳成桌面上）
                     info[fresh] = PetHubNames.Info("", value);
-                    if (!host.HubLaunch(fresh, value == "desktop" ? "desktop" : "claude", token)) { EndAdd(fresh, token, "没能叫出新的一只", reserve: false); return; }
+                    if (!host.HubLaunch(fresh, Store.NormalizeMode(value), token)) { EndAdd(fresh, token, Loc.T("hub.launchFailed"), reserve: false); return; }
                     BroadcastRoster();
                     // 这一次等不到它报到：只去掉这一次（同一个编号后来又加了一次，那是另一次，不碰）
-                    host.Later(AddWaitMs, () => { if (!closed) EndAdd(fresh, token, "新的一只没能出来，名额腾出来了"); });
+                    host.Later(AddWaitMs, () => { if (!closed) EndAdd(fresh, token, Loc.T("hub.addTimeout")); });
                     return;
                 case "leave":   // 菜单里的「退出」：只走发请求的这一只
-                    if (Leave(new List<string> { sender })) reply(true, ""); else reply(false, "没能记下名单，先没走");
+                    if (Leave(new List<string> { sender })) reply(true, ""); else reply(false, Loc.T("hub.rosterSaveLeave"));
                     return;
                 case "quitAll": reply(true, ""); QuitAll(); return;
                 case "hide": case "show": Signal(op); reply(true, ""); return;
@@ -538,19 +538,19 @@ namespace Claudia
                     reply(true, ""); return;
                 case "checkUpdate": host.HubCheckUpdate(); reply(true, ""); return;   // 设置里「现在检查」：负责人去问（见 UpdateCheck.cs）
             }
-            if (op != "pet" || !PetHubNames.Actions.Contains(action) || !ids.Contains(id)) { reply(false, "这一只已经不在了"); return; }
+            if (op != "pet" || !PetHubNames.Actions.Contains(action) || !ids.Contains(id)) { reply(false, Loc.T("hub.petGone")); return; }
             if (adds.Contains(id))   // 还在出来的路上
             {
-                if (action != "dismiss") { reply(false, "那一只还没出来，等一下再试"); return; }
-                EndAdd(id, adds.Token(id), "这次添加取消了");
+                if (action != "dismiss") { reply(false, Loc.T("hub.petNotReady")); return; }
+                EndAdd(id, adds.Token(id), Loc.T("hub.addCancelled"));
                 reply(true, ""); return;
             }
-            if (action == "dismiss") { if (Leave(new List<string> { id })) reply(true, ""); else reply(false, "没能记下名单，先没送走"); return; }
+            if (action == "dismiss") { if (Leave(new List<string> { id })) reply(true, ""); else reply(false, Loc.T("hub.rosterSaveDismiss")); return; }
             if (id == selfId) { host.HubApply(action, value); reply(true, ""); return; }
-            if (!clients.TryGetValue(id, out var target)) { reply(false, "那一只还没出来，等一下再试"); return; }
+            if (!clients.TryGetValue(id, out var target)) { reply(false, Loc.T("hub.petNotReady")); return; }
             var rid = ++nextRid;
             pending[rid] = reply;
-            host.Later(5000, () => { if (pending.TryGetValue(rid, out var r)) { pending.Remove(rid); r(false, "那一只没有回应"); } });
+            host.Later(5000, () => { if (pending.TryGetValue(rid, out var r)) { pending.Remove(rid); r(false, Loc.T("hub.petNoReply")); } });
             Cmd(target, rid, action, value);
         }
 
@@ -574,7 +574,7 @@ namespace Claudia
             {
                 Cmd(link, 0, "dismiss", "");
                 info.Remove(id);
-                answer(false, "没能记下名单，新的一只先走了");
+                answer(false, Loc.T("hub.rosterSaveAdd"));
                 BroadcastRoster();
                 return false;
             }
@@ -698,7 +698,7 @@ namespace Claudia
         {
             if (closed != link) return;
             link = null;
-            foreach (var w in waiting.Values.ToList()) w(false, "和负责人断开了");
+            foreach (var w in waiting.Values.ToList()) w(false, Loc.T("hub.leaderLost"));
             waiting.Clear();
             Search();
         }
@@ -773,7 +773,7 @@ namespace Claudia
         public void Request(string op, string petId = null, string action = null, string value = null, Action<bool, string> reply = null)
         {
             reply = reply ?? ((ok, error) => { if (!ok && !string.IsNullOrEmpty(error)) host.HubNotice(error); });
-            if (link == null) { reply(false, "正在换负责人，等一下再试"); return; }
+            if (link == null) { reply(false, Loc.T("hub.leaderChanging")); return; }
             var rid = ++nextRid;
             waiting[rid] = reply;
             link.Send(new Dictionary<string, object> { ["type"] = "req", ["rid"] = rid, ["op"] = op, ["id"] = petId, ["action"] = action, ["value"] = value ?? "" });

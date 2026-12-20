@@ -1,8 +1,12 @@
 <!doctype html>
-<html lang="zh"><head><meta charset="utf-8">
+<html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>claudia-pet 设置</title>
+<title data-i18n="settings.title"></title>
 <style>
+/* 字体按界面语言排：简体、繁体各用自己的中文字体，英文先用 Segoe UI */
+:root:lang(zh-CN) { --font: -apple-system, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+:root:lang(zh-TW) { --font: -apple-system, "PingFang TC", "Microsoft JhengHei UI", "Segoe UI", sans-serif; }
+:root:lang(en) { --font: "Segoe UI", -apple-system, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei UI", sans-serif; }
 /* 跟着系统深浅色 */
 :root { --bg: #f6f3ee; --panel: #fff; --ink: #3b2a22; --muted: #8a7a70; --line: #e7dfd5; --accent: #c8792f; --ok: #2f9e5b; --warn: #b07a00; --field: #fffdfa; --hover: #faf5ee; }
 @media (prefers-color-scheme: dark) {
@@ -10,7 +14,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); }
-body { font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif; color: var(--ink); padding: 14px 16px 20px; }
+body { font: 13px/1.5 var(--font); color: var(--ink); padding: 14px 16px 20px; }
 h1 { font-size: 15px; margin: 0 0 2px; }
 .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
@@ -29,6 +33,9 @@ h1 { font-size: 15px; margin: 0 0 2px; }
 .item .label { flex: 1; min-width: 0; }
 .item .label small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 .item .ctl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.item.add-pet { flex-wrap: wrap; }
+.item.add-pet .label { flex: 1 1 140px; }
+.item.add-pet .ctl { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 button { font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 7px; padding: 4px 11px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -36,6 +43,9 @@ button:disabled { opacity: .5; cursor: default; }
 input[type=text], select { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
 input[type=text] { width: 150px; }
 input[type=range] { width: 150px; accent-color: var(--accent); }
+/* 颜色选择器（.color-ctl）：取色框 + 透明度滑块 + 百分比 + 还原 */
+input[type=color] { width: 34px; height: 26px; padding: 1px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); cursor: pointer; }
+.color-ctl input[type=range] { width: 110px; }
 .val { width: 40px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* 文字大小旁边的锁：像 PS 改图像大小的锁链。锁着 = 文字跟着人物 */
 .link { padding: 2px 6px; line-height: 0; color: var(--muted); }
@@ -91,114 +101,135 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 }
 </style></head>
 <body>
-<h1>claudia-pet 设置</h1>
+<h1 data-i18n="settings.title"></h1>
 <div class="sub" id="version"></div>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="look">外观</button><button data-tab="physics">互动</button><button data-tab="pets">位置与多开</button><button data-tab="claude">接入 Claude</button><button data-tab="general">通用</button><button data-tab="about">关于</button>
+  <button data-tab="look" data-i18n="settings.tab.look"></button><button data-tab="physics" data-i18n="settings.tab.physics"></button><button data-tab="pets" data-i18n="settings.tab.pets"></button><button data-tab="claude" data-i18n="settings.tab.claude"></button><button data-tab="general" data-i18n="settings.tab.general"></button><button data-tab="about" data-i18n="settings.tab.about"></button>
 </nav>
 
 <div class="card" data-tab="look">
-  <div class="item"><div class="label">人物大小</div>
-    <div class="ctl"><input type="range" id="size" min="0.6" max="1.6" step="0.01"><span class="val" id="sizeVal"></span><button data-reset-size>还原</button></div></div>
-  <div class="item"><div class="label">文字大小<small id="textNote">名牌、气泡、额度的字；锁着时跟人物一样大</small></div>
+  <div class="item"><div class="label" data-i18n="settings.look.size"></div>
+    <div class="ctl"><input type="range" id="size" min="0.6" max="1.6" step="0.01"><span class="val" id="sizeVal"></span><button data-reset-size data-i18n="settings.reset"></button></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.textSize"></span><small id="textNote" data-i18n="settings.look.textSizeNote"></small></div>
     <div class="ctl"><input type="range" id="textSize" min="0.6" max="1.6" step="0.01"><span class="val" id="textSizeVal"></span>
-      <button class="link" id="textLink" title="锁着时文字跟着人物大小"></button></div></div>
+      <button class="link" id="textLink" data-i18n-title="settings.look.textLinkHint"></button></div></div>
 </div>
 <div class="card" data-tab="look">
-  <div class="item"><div class="label">显示名字</div>
-    <div class="ctl"><label class="switch"><input type="checkbox" data-key="showName" aria-label="显示名字"><span></span></label></div></div>
-  <div class="item"><div class="label"><label for="customName">自定义名字</label><small>最多 20 个字，留空用默认名字</small></div>
-    <div class="ctl name-ctl"><input type="text" id="customName" maxlength="20" placeholder="claudia" autocomplete="off"><button id="saveName" disabled>保存</button><button id="resetName" disabled>还原</button></div></div>
-  <div class="item"><div class="label">额度显示<small>名字下面 Claude 的 5 小时 / 每周额度；快用完时变红</small></div>
-    <div class="ctl"><div class="seg" id="quotaStyle"><button data-v="text">文字</button><button data-v="bars">额度条</button></div></div></div>
-  <div class="item"><div class="label">背景光晕<small>「自动」在深色模式下不显示</small></div>
-    <div class="ctl"><div class="seg" id="aura"><button data-v="auto">自动</button><button data-v="on">始终显示</button><button data-v="off">关闭</button></div></div></div>
+  <div class="item"><div class="label" data-i18n="settings.look.showName"></div>
+    <div class="ctl"><label class="switch"><input type="checkbox" data-key="showName" data-i18n-aria-label="settings.look.showName"><span></span></label></div></div>
+  <div class="item"><div class="label"><label for="customName" data-i18n="settings.look.customName"></label><small data-i18n="settings.look.customNameNote"></small></div>
+    <div class="ctl name-ctl"><input type="text" id="customName" maxlength="20" placeholder="claudia" autocomplete="off"><button id="saveName" disabled data-i18n="settings.save"></button><button id="resetName" disabled data-i18n="settings.reset"></button></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.quotaStyle"></span><small data-i18n="settings.look.quotaStyleNote"></small></div>
+    <div class="ctl"><div class="seg" id="quotaStyle"><button data-v="text" data-i18n="settings.look.quotaText"></button><button data-v="bars" data-i18n="settings.look.quotaBars"></button><button data-v="off" data-i18n="settings.off"></button></div></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.aura"></span><small data-i18n="settings.look.auraNote"></small></div>
+    <div class="ctl"><div class="seg" id="aura"><button data-v="auto" data-i18n="settings.auto"></button><button data-v="on" data-i18n="settings.look.auraOn"></button><button data-v="off" data-i18n="settings.off"></button></div></div></div>
+</div>
+
+<div class="card" data-tab="look">
+  <h2 data-i18n="settings.look.bubbleHeading"></h2>
+  <div class="item"><div class="label"><span data-i18n="settings.look.bubbleBg"></span><small data-i18n="settings.look.bubbleBgNote"></small></div>
+    <div class="ctl color-ctl" data-color="bubbleBg" data-opacity="bubbleBgOpacity" data-i18n-label="settings.look.bubbleBg"></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.bubbleText"></span><small data-i18n="settings.look.bubbleTextNote"></small></div>
+    <div class="ctl color-ctl" data-color="bubbleText" data-opacity="bubbleTextOpacity" data-i18n-label="settings.look.bubbleText"></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.nameText"></span><small data-i18n="settings.look.nameTextNote"></small></div>
+    <div class="ctl color-ctl" data-color="nameText" data-opacity="nameTextOpacity" data-i18n-label="settings.look.nameText"></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.look.halo"></span><small data-i18n="settings.look.haloNote"></small></div>
+    <div class="ctl"><label class="switch"><input type="checkbox" data-appearance="textHalo" data-i18n-aria-label="settings.look.halo"><span></span></label></div></div>
 </div>
 
 <div class="card" data-tab="physics">
-  <h2>Q 弹</h2>
-  <div class="item"><div class="label">Q 弹<small>点她、落地时贴着地面往下压扁再弹回来，只上下压；落得越快压得越深</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="clickBounce" aria-label="Q 弹"><span></span></label></div></div>
-  <div class="item physics-row"><div class="label"><label for="elasticity">Q 弹幅度</label><small>点击和落地一起变；100% 和 dsh-pet 一样，0 不压</small></div><div class="ctl"><input type="range" id="elasticity" data-physics="elasticity"><output class="val" id="elasticityVal" for="elasticity"></output></div></div>
-  <div class="item"><div class="label">碰边动作<small>扔出去撞到边框时偶尔撞头、摔倒或趴地；点她会扶她起来</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="tumbleActions" aria-label="碰边动作"><span></span></label></div></div>
+  <h2 data-i18n="settings.physics.bounce"></h2>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.bounce"></span><small data-i18n="settings.physics.bounceNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="clickBounce" data-i18n-aria-label="settings.physics.bounce"><span></span></label></div></div>
+  <div class="item physics-row"><div class="label"><label for="elasticity" data-i18n="settings.physics.elasticity"></label><small data-i18n="settings.physics.elasticityNote"></small></div><div class="ctl"><input type="range" id="elasticity" data-physics="elasticity"><output class="val" id="elasticityVal" for="elasticity"></output></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.tumble"></span><small data-i18n="settings.physics.tumbleNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="tumbleActions" data-i18n-aria-label="settings.physics.tumble"><span></span></label></div></div>
 </div>
 <div class="card" data-tab="physics">
-  <h2>拖拽和抛掷</h2>
-  <div class="item"><div class="label">弹性跟手<small>快速松手能把她扔出去；关闭后直接跟手</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="physicsEnabled" aria-label="拖拽与抛掷"><span></span></label></div></div>
-  <div class="item physics-row"><div class="label"><label for="throwPower">力度</label><small>越大跟得越紧、飞得越快</small></div><div class="ctl"><input type="range" id="throwPower" data-physics="throwPower"><output class="val" id="throwPowerVal" for="throwPower"></output></div></div>
-  <div class="item physics-row"><div class="label"><label for="gravity">重力</label><small>0 为无重力</small></div><div class="ctl"><input type="range" id="gravity" data-physics="gravity"><output class="val" id="gravityVal" for="gravity"></output></div></div>
-  <div class="item physics-row"><div class="label"><label for="restitution">反弹</label><small>碰到边框后保留多少速度</small></div><div class="ctl"><input type="range" id="restitution" data-physics="restitution"><output class="val" id="restitutionVal" for="restitution"></output></div></div>
-  <div class="item physics-row"><div class="label"><label for="groundFriction">地面摩擦</label><small>落地后多快停下</small></div><div class="ctl"><input type="range" id="groundFriction" data-physics="groundFriction"><output class="val" id="groundFrictionVal" for="groundFriction"></output></div></div>
-  <div class="item"><div class="label">顶部反弹<small>关闭后碰顶就停住、自然落下</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="ceilingBounce" aria-label="顶部反弹"><span></span></label></div></div>
-  <div class="item"><div class="label">恢复默认手感<small>这一组全部还原（不含 Q 弹幅度）</small></div><div class="ctl"><button id="resetPhysics">恢复默认</button></div></div>
+  <h2 data-i18n="settings.physics.dragHeading"></h2>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.dragEnabled"></span><small data-i18n="settings.physics.dragEnabledNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="physicsEnabled" data-i18n-aria-label="settings.physics.dragEnabledAria"><span></span></label></div></div>
+  <div class="item physics-row"><div class="label"><label for="throwPower" data-i18n="settings.physics.throwPower"></label><small data-i18n="settings.physics.throwPowerNote"></small></div><div class="ctl"><input type="range" id="throwPower" data-physics="throwPower"><output class="val" id="throwPowerVal" for="throwPower"></output></div></div>
+  <div class="item physics-row"><div class="label"><label for="gravity" data-i18n="settings.physics.gravity"></label><small data-i18n="settings.physics.gravityNote"></small></div><div class="ctl"><input type="range" id="gravity" data-physics="gravity"><output class="val" id="gravityVal" for="gravity"></output></div></div>
+  <div class="item physics-row"><div class="label"><label for="restitution" data-i18n="settings.physics.restitution"></label><small data-i18n="settings.physics.restitutionNote"></small></div><div class="ctl"><input type="range" id="restitution" data-physics="restitution"><output class="val" id="restitutionVal" for="restitution"></output></div></div>
+  <div class="item physics-row"><div class="label"><label for="groundFriction" data-i18n="settings.physics.groundFriction"></label><small data-i18n="settings.physics.groundFrictionNote"></small></div><div class="ctl"><input type="range" id="groundFriction" data-physics="groundFriction"><output class="val" id="groundFrictionVal" for="groundFriction"></output></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.ceiling"></span><small data-i18n="settings.physics.ceilingNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="ceilingBounce" data-i18n-aria-label="settings.physics.ceiling"><span></span></label></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.resetLabel"></span><small data-i18n="settings.physics.resetNote"></small></div><div class="ctl"><button id="resetPhysics" data-i18n="settings.physics.resetButton"></button></div></div>
 </div>
 <div class="card" data-tab="physics">
-  <h2>闲着时</h2>
-  <div class="item"><div class="label">随机小动作<small>不会打断干活、拖动或手动点播</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="idleEnabled" aria-label="随机小动作"><span></span></label></div></div>
-  <div class="item"><div class="label">活跃程度<small>大约每 90 / 45 / 20 秒一次</small></div><div class="ctl"><div class="seg" id="idleFrequency"><button data-v="quiet">安静</button><button data-v="normal">标准</button><button data-v="lively">活泼</button></div></div></div>
+  <h2 data-i18n="settings.physics.idleHeading"></h2>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.idleEnabled"></span><small data-i18n="settings.physics.idleEnabledNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="idleEnabled" data-i18n-aria-label="settings.physics.idleEnabled"><span></span></label></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.physics.idleFrequency"></span><small data-i18n="settings.physics.idleFrequencyNote"></small></div><div class="ctl"><div class="seg" id="idleFrequency"><button data-v="quiet" data-i18n="settings.physics.idleQuiet"></button><button data-v="normal" data-i18n="settings.physics.idleNormal"></button><button data-v="lively" data-i18n="settings.physics.idleLively"></button></div></div></div>
 </div>
 
 <div class="card" data-tab="pets">
   <div id="pets"></div>
-  <div class="item"><div class="label">再来一只<small id="petsNote"></small></div>
-    <div class="ctl"><button data-add-pet="claude">放在 Claude 窗口里</button><button data-add-pet="desktop">放在桌面上</button></div></div>
+  <div class="item add-pet"><div class="label"><span data-i18n="settings.pets.addMore"></span><small id="petsNote"></small></div>
+    <div class="ctl"><button data-add-pet="claude" data-i18n="settings.pets.addInClaude"></button><button data-add-pet="desktop" data-i18n="settings.pets.addOnDesktop"></button><button data-add-pet="terminal" data-i18n="settings.pets.addInTerminal"></button></div></div>
 </div>
 <div class="card" data-tab="pets">
-  <div class="item hidden" data-only="deskLayer"><div class="label">待在桌面上时<small>所有桌宠一起；有东西全屏（视频、放映、游戏）时让开，退出全屏后回来</small></div>
-    <div class="ctl"><div class="seg" id="deskLayer"><button data-v="top">始终最上面</button><button data-v="yield">全屏时让开</button><button data-v="normal">不置顶</button></div></div></div>
+  <div class="item hidden" data-only="deskLayer"><div class="label"><span data-i18n="settings.pets.deskLayer"></span><small data-i18n="settings.pets.deskLayerNote"></small></div>
+    <div class="ctl"><div class="seg" id="deskLayer"><button data-v="top" data-i18n="settings.pets.layerTop"></button><button data-v="yield" data-i18n="settings.pets.layerYield"></button><button data-v="normal" data-i18n="settings.pets.layerNormal"></button></div></div></div>
+  <div class="item hidden" data-only="vscodeFollow"><div class="label"><span data-i18n="settings.pets.vscode"></span><small data-i18n="settings.pets.vscodeNote"></small><small id="vscodeLinuxNote" class="hidden" data-i18n="settings.pets.vscodeLinuxNote"></small></div>
+    <div class="ctl"><div class="seg" id="vscodeFollow"><button data-v="panel" data-i18n="settings.pets.vscodePanel" data-i18n-title="settings.pets.vscodePanelHint"></button><button data-v="window" data-i18n="settings.pets.vscodeWindow" data-i18n-title="settings.pets.vscodeWindowHint"></button><button data-v="off" data-i18n="settings.pets.vscodeOff" data-i18n-title="settings.pets.vscodeOffHint"></button></div></div></div>
 </div>
 <div class="card" data-tab="pets">
-  <div class="item"><div class="label">说明<small>每只都一样：名字、大小、待在哪、闲着做什么各管各的，右键哪只打开的就是哪只的设置；菜单里的「退出」只走那一只，托盘的「全部退出」大家一起走、下次一起回来。快捷键、系统通知、鼠标穿透和「待在桌面上时」所有桌宠共用。</small></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.pets.helpLabel"></span><small data-i18n="settings.pets.helpNote"></small></div></div>
 </div>
 <div class="card" data-tab="claude">
-  <h2>接入</h2>
+  <h2 data-i18n="settings.claude.integrationsHeading"></h2>
   <div id="integrations"></div>
 </div>
 <div class="card" data-tab="claude">
-  <div class="item"><div class="label">运行方式<small id="runNote"></small></div>
-    <div class="ctl"><div class="seg" id="runMode"><button data-v="claude">跟着 Claude</button><button data-v="standalone">独立运行</button></div></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.claude.runMode"></span><small id="runNote"></small></div>
+    <div class="ctl"><div class="seg" id="runMode"><button data-v="claude" data-i18n="settings.claude.runClaude"></button><button data-v="standalone" data-i18n="settings.claude.runStandalone"></button></div></div></div>
 </div>
 <div class="card" data-tab="claude">
-  <h2>系统通知 · 所有桌宠共用</h2>
-  <div class="item"><div class="label">任务完成或出错<small>Claude Code 一轮干完时；中断不提醒</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyResults" aria-label="任务完成或出错通知"><span></span></label></div></div>
-  <div class="item"><div class="label">等你授权或回答</div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyWaiting" aria-label="等待授权或回答通知"><span></span></label></div></div>
-  <div class="item"><div class="label">只在 Claude 不在前台时<small>正用着 Claude 时不打扰；系统勿扰也会挡住通知</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyBackgroundOnly" aria-label="仅在后台通知"><span></span></label></div></div>
+  <h2 data-i18n="settings.claude.notifyHeading"></h2>
+  <div class="item"><div class="label"><span data-i18n="settings.claude.notifyResults"></span><small data-i18n="settings.claude.notifyResultsNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyResults" data-i18n-aria-label="settings.claude.notifyResultsAria"><span></span></label></div></div>
+  <div class="item"><div class="label" data-i18n="settings.claude.notifyWaiting"></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyWaiting" data-i18n-aria-label="settings.claude.notifyWaitingAria"><span></span></label></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.claude.notifyBackground"></span><small data-i18n="settings.claude.notifyBackgroundNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="notifyBackgroundOnly" data-i18n-aria-label="settings.claude.notifyBackgroundAria"><span></span></label></div></div>
 </div>
 
 <div class="card" data-tab="general">
-  <div class="item hidden" data-only="hotkeys"><div class="label">隐藏 / 显示的快捷键（所有桌宠一起）<small id="hotkeyNote">按一下藏起来，再按一下出来；也可以双击托盘图标叫她出来</small></div>
-    <div class="ctl"><select id="hideHotkey" aria-label="隐藏快捷键"></select></div></div>
-  <div class="item hidden" data-only="clickThrough"><div class="label">鼠标穿透（所有桌宠一起）<small>点击直接落到后面的窗口；开着时右键菜单也打不开，要从托盘菜单里关</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="clickThrough" aria-label="鼠标穿透"><span></span></label></div></div>
-  <div class="item"><div class="label">文件夹<small>角色素材（动画视频、立绘）、设置和日志</small></div>
-    <div class="ctl"><button data-action="openCharacters">角色</button><button data-action="openData">数据和日志</button></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.language.label"></span><small data-i18n="settings.language.note"></small></div>
+    <div class="ctl"><select id="language" data-i18n-aria-label="settings.language.label"><option value="auto" data-i18n="settings.language.auto"></option><option value="zh-CN" data-i18n="language.name.zh-CN"></option><option value="zh-TW" data-i18n="language.name.zh-TW"></option><option value="en" data-i18n="language.name.en"></option></select></div></div>
+  <div class="item hidden" data-only="hotkeys"><div class="label"><span data-i18n="settings.general.hotkey"></span><small id="hotkeyNote" data-i18n="settings.general.hotkeyNote"></small></div>
+    <div class="ctl"><select id="hideHotkey" data-i18n-aria-label="settings.general.hotkeyAria"></select></div></div>
+  <div class="item hidden" data-only="clickThrough"><div class="label"><span data-i18n="settings.general.clickThrough"></span><small data-i18n="settings.general.clickThroughNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="clickThrough" data-i18n-aria-label="settings.general.clickThroughAria"><span></span></label></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.general.folders"></span><small data-i18n="settings.general.foldersNote"></small></div>
+    <div class="ctl"><button data-action="openCharacters" data-i18n="settings.general.openCharacters"></button><button data-action="openData" data-i18n="settings.general.openData"></button></div></div>
 </div>
 
 <div class="card" data-tab="about">
-  <div class="item"><div class="label">自动检查更新<small>一天最多一次，只向 GitHub 问最新版本号；不上传任何数据，不自动下载</small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="checkUpdates" aria-label="自动检查更新"><span></span></label></div></div>
-  <div class="item"><div class="label">当前版本 <span id="currentVersion"></span><small id="updateNote">还没检查过</small></div>
-    <div class="ctl"><button id="openRelease" class="hidden" data-action="openRelease">打开下载页</button><button id="checkNow">现在检查</button></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.about.checkUpdates"></span><small data-i18n="settings.about.checkUpdatesNote"></small></div><div class="ctl"><label class="switch"><input type="checkbox" data-key="checkUpdates" data-i18n-aria-label="settings.about.checkUpdatesAria"><span></span></label></div></div>
+  <div class="item"><div class="label"><span data-i18n="settings.about.currentVersion"></span> <span id="currentVersion"></span><small id="updateNote" data-i18n="settings.about.updateNever"></small></div>
+    <div class="ctl"><button id="openRelease" class="hidden" data-action="openRelease" data-i18n="settings.about.openRelease"></button><button id="checkNow" data-i18n="settings.about.checkNow"></button></div></div>
 </div>
 <div class="card about" data-tab="about">
-  <p><b>claudia-pet</b> · Claude 娘桌宠<small>桌宠 claudia 贴着 Claude 窗口陪你写代码、聊天。只认 Claude，只在检查更新时访问 GitHub（问最新版本号），不收集、不上传任何数据。</small></p>
-  <p>基于 CrossPet 修改<small>claudia-pet 基于 lokicorvus 的 CrossPet 开发，沿用其基础代码与设计，遵循 MIT 协议。</small>
+  <p><b>claudia-pet</b> <span data-i18n="settings.about.tagline"></span><small data-i18n="settings.about.intro"></small></p>
+  <p><span data-i18n="settings.about.crosspetTitle"></span><small data-i18n="settings.about.crosspetNote"></small>
     <small><button class="srclink" data-action="openUpstream">github.com/lokicorvus/crosspet</button></small></p>
-  <p>参考 dsh-pet<small>拖拽、抛掷的物理公式摘录自 PC2005-cloud 的 dsh-pet，右键动作菜单和菜单样式参照了 dsh-pet（MIT 协议）。</small>
+  <p><span data-i18n="settings.about.dshTitle"></span><small data-i18n="settings.about.dshNote"></small>
     <small><button class="srclink" data-action="openDshPet">github.com/PC2005-cloud/dsh-pet</button></small></p>
-  <p>角色立绘<small>Claude 娘的立绘、设定和台词来自 CrossPet（由 CrossPet 用 AI 生图工具绘制，形象参考社区流行的 Claude 娘设定），采用 CC BY-NC-SA 4.0：可以转载和二次创作，但要署名、不能商用，衍生作品也要用同样的协议。</small></p>
-  <p>动画动作<small>待机、思考、摸头、节日等动画来自 hunmer 的 claude-pet 动作包（以 CrossPet 的 Claude 娘为基准 AI 生成），经作者授权使用。派活、查资料、有事问你、道歉、抱 Clawd 等是本项目以作者的帧为首尾帧、用 Seedance 等视频模型生成的。都采用 CC BY-NC-SA 4.0，播放时转成了带透明通道的 WebM 视频。</small>
+  <p><span data-i18n="settings.about.artTitle"></span><small data-i18n="settings.about.artNote"></small></p>
+  <p><span data-i18n="settings.about.animTitle"></span><small data-i18n="settings.about.animNote"></small>
     <small><button class="srclink" data-action="openAboutmePets">github.com/hunmer/aboutme-pets</button></small></p>
-  <p>软件图标<small>以 CrossPet 的 Claude 娘头像和抱 Clawd 立绘为参考，用 OpenAI Codex 内置的图像工具生成，同样采用 CC BY-NC-SA 4.0。</small></p>
-  <p>商标<small>「Claude」是 Anthropic 的商标，Clawd 形象的权利也归 Anthropic。claudia-pet 是非官方同人项目，和 Anthropic 无关。</small></p>
+  <p><span data-i18n="settings.about.iconTitle"></span><small data-i18n="settings.about.iconNote"></small></p>
+  <p><span data-i18n="settings.about.trademarkTitle"></span><small data-i18n="settings.about.trademarkNote"></small></p>
 </div>
 
 <div id="toast"></div>
 
 <script src="text-size.js"></script>
+<script src="appearance.js"></script>
+<script src="i18n.js"></script>
 <script>
 // 和外壳（Windows 的 WebView2 / Linux 的 WebKitGTK）通信：页面发 {cmd, ...}，外壳改完设置后调 setState(state) 把最新状态推回来
 const post = msg => window.chrome?.webview?.postMessage(msg)
 const $ = id => document.getElementById(id)
+const t = I18n.t
+I18n.use(I18n.guess())   // 外壳的第一份状态到之前先按系统语言画一遍；状态里的 locale 随后接管
 let state = null
+const vscodeSeg = $('vscodeFollow')   // 「VS Code」所有桌宠共用，只在有一只待在终端机窗口里时才有用
 const deskLayerSeg = $('deskLayer')   // 「待在桌面上时」2026-11-27 起所有桌宠共用，单独一行放在名单外面
 function physicsLabel(el) {
   const n = +el.value
@@ -223,12 +254,12 @@ function showUpdate(s) {
   $('currentVersion').textContent = s.appVersion || ''
   if (u.checkedAt !== checkSeenAt) checkClickedAt = 0
   const checking = u.checking || (checkClickedAt && Date.now() - checkClickedAt < 20000)
-  const when = u.checkedAt ? new Date(u.checkedAt * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
-  note.textContent = checking ? '正在检查…'
-    : u.newer ? `有新版本 ${u.latest}，可以去下载页看看`
-    : u.error && u.checkedAt ? `上次检查没成（${when}）：${u.error}`
-    : u.latest ? `已是最新版本（${when} 检查）`
-    : '还没检查过'
+  const when = u.checkedAt ? new Date(u.checkedAt * 1000).toLocaleString(I18n.current, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  note.textContent = checking ? t('settings.about.updateChecking')
+    : u.newer ? t('settings.about.updateNewer', { latest: u.latest })
+    : u.error && u.checkedAt ? t('settings.about.updateFailed', { when, error: u.error })
+    : u.latest ? t('settings.about.updateLatest', { when })
+    : t('settings.about.updateNever')
   note.classList.toggle('warn', !checking && !!u.newer)
   $('openRelease').classList.toggle('hidden', !u.newer)
   $('checkNow').disabled = !!checking
@@ -241,19 +272,23 @@ $('checkNow').onclick = () => {
 }
 function setState(s) {
   state = s
-  $('version').textContent = `版本 ${s.version}`
+  I18n.use(s.locale || I18n.current)   // 外壳按设置和系统语言定好的那一种；变了就整页换文字
+  $('language').value = s.language || 'auto'
+  $('version').textContent = t('settings.versionLabel', { version: s.version })
   const character = s.characters?.find(c => c.id === s.character)
   if (document.activeElement !== $('customName')) $('customName').value = character?.custom || ''
   $('customName').placeholder = character?.defaultName || 'claudia'
   $('saveName').disabled = $('resetName').disabled = !s.character
   if (document.activeElement !== $('size')) $('size').value = s.size
   $('sizeVal').textContent = Math.round(s.size * 100) + '%'
-  // 文字大小：锁着时显示的就是人物大小（规则在 text-size.js）
-  const linked = s.textLinked !== false, text = TextSize.effectiveText(s.size, s.textSize, s.textLinked)
+  // 文字大小：锁着时显示的就是人物大小（规则在 text-size.js；显示 100% 实际是 1.4 倍）
+  const linked = s.textLinked !== false, text = TextSize.shownText(s.size, s.textSize, s.textLinked)
   if (document.activeElement !== $('textSize')) $('textSize').value = text
   $('textSizeVal').textContent = Math.round(text * 100) + '%'
   showLink(linked)
   for (const el of document.querySelectorAll('input[data-key]')) el.checked = !!s[el.dataset.key]
+  for (const show of colorControls) show()
+  for (const el of document.querySelectorAll('input[data-appearance]')) el.checked = Appearance.resolve(s.appearance)[el.dataset.appearance]
   showUpdate(s)
   for (const el of document.querySelectorAll('[data-only]')) el.classList.toggle('hidden', s[el.dataset.only] === undefined || s[el.dataset.only] === null)
   for (const b of $('aura').children) b.classList.toggle('on', b.dataset.v === s.aura)
@@ -263,13 +298,14 @@ function setState(s) {
     b.classList.toggle('on', b.dataset.v === (s.deskLayer || 'yield'))
     b.classList.toggle('hidden', !!s.deskLayers && !s.deskLayers.includes(b.dataset.v))   // Linux 没有「不置顶」
   }
-  $('runNote').textContent = s.runMode === 'standalone'
-    ? '双击程序就出来，不需要 Claude；Claude 关了也不走，从菜单退出才走。选了「待在 Claude 窗口里」而 Claude 没开时，先待在桌面上。干活状态、额度和通知仍要接入 Claude Code 才有'
-    : 'Claude 打开时出来，Claude 关了就一起退出；Claude 没开时自己打开，30 秒后退出'
+  const anyInTerminal = (s.pets || []).some(p => p.mode === 'terminal')
+  for (const b of vscodeSeg.children) { b.classList.toggle('on', b.dataset.v === (s.vscodeFollow || 'panel')); b.disabled = !anyInTerminal }
+  $('vscodeLinuxNote').classList.toggle('hidden', s.platform !== 'linux')   // Linux 量不到终端面板的范围：「只要终端机」等同「不算」
+  $('runNote').textContent = t(s.runMode === 'standalone' ? 'settings.claude.runNoteStandalone' : 'settings.claude.runNoteClaude')
   if (s.hotkeys) {
     $('hideHotkey').replaceChildren(...s.hotkeys.map(h => new Option(h.label, h.id, false, h.id === s.hideHotkey)))
     const n = $('hotkeyNote')
-    n.textContent = s.hotkeyFailed ? '这个快捷键被别的程序占用了，换一个试试' : (s.hotkeyHint || '按一下藏起来，再按一下出来；也可以双击托盘图标叫她出来')
+    n.textContent = s.hotkeyFailed ? t('settings.general.hotkeyFailed') : (s.hotkeyHint || t('settings.general.hotkeyNote'))
     n.classList.toggle('warn', !!s.hotkeyFailed)
   }
   for (const el of document.querySelectorAll('[data-physics]')) {
@@ -293,56 +329,59 @@ function renderPets(list, max) {
   const editing = document.activeElement?.dataset?.petName   // 正在改名字的那一行不重画，免得打到一半被清掉
   const full = list.length >= (max || 5)
   for (const b of document.querySelectorAll('[data-add-pet]')) b.disabled = full
-  $('petsNote').textContent = full ? `已经有 ${list.length} 只了，最多 ${max} 只` : `现在 ${list.length} 只，最多 ${max} 只；每多一只大约多占一百多兆内存`
+  $('petsNote').textContent = t(full ? 'settings.pets.noteFull' : 'settings.pets.noteCount', { count: list.length, max })
   const rows = list.map(p => {
     const old = editing === p.id && document.querySelector(`.pet-row[data-pet="${p.id}"]`)
     if (old) return old
     const row = document.createElement('div'); row.className = 'item pet-row'; row.dataset.pet = p.id
     row.innerHTML = `<div class="pet-head"><span></span></div>
-      <div class="pet-line"><span class="k">名字</span><input type="text" maxlength="20" placeholder="claudia" autocomplete="off"><button data-p="rename">改名</button></div>
-      <div class="pet-line"><span class="k">待在</span><div class="seg"><button data-v="claude">Claude 窗口里</button><button data-v="desktop">桌面上</button></div><button class="push" data-p="dismiss">送走</button></div>`
+      <div class="pet-line"><span class="k" data-i18n="settings.pets.rowName"></span><input type="text" maxlength="20" placeholder="claudia" autocomplete="off"><button data-p="rename" data-i18n="settings.pets.rowRename"></button></div>
+      <div class="pet-line"><span class="k" data-i18n="settings.pets.rowStay"></span><div class="seg"><button data-v="claude" data-i18n="settings.pets.rowInClaude"></button><button data-v="desktop" data-i18n="settings.pets.rowOnDesktop"></button><button data-v="terminal" data-i18n="settings.pets.rowInTerminal"></button></div><button class="push" data-p="dismiss" data-i18n="settings.pets.rowDismiss"></button></div>`
+    I18n.apply(row)
     // 名字只在输入框里出现一次（原来标题里也写一遍，窄的时候折成两行，2026-11-27 重排）
-    row.querySelector('.pet-head span').textContent = `第 ${p.index} 只`
+    row.querySelector('.pet-head span').textContent = t('settings.pets.rowTitle', { index: p.index })
     const tag = document.createElement('span')
-    if (p.self) { tag.className = 'tag ok'; tag.textContent = '就是这一只' }
-    else if (p.online === false) { tag.className = 'pet-other'; tag.textContent = '还在出来的路上…' }   // 还没连上第一只（刚加的、正在启动）
-    else { tag.className = 'pet-other'; tag.textContent = '它的其他设置在它自己的右键菜单里' }
+    if (p.self) { tag.className = 'tag ok'; tag.textContent = t('settings.pets.tagSelf') }
+    else if (p.online === false) { tag.className = 'pet-other'; tag.textContent = t('settings.pets.tagOffline') }   // 还没连上第一只（刚加的、正在启动）
+    else { tag.className = 'pet-other'; tag.textContent = t('settings.pets.tagOther') }
     row.querySelector('.pet-head').appendChild(tag)
     const input = row.querySelector('input'); input.value = p.name || ''; input.dataset.petName = p.id
     const send = (action, value) => post({ cmd: 'pet', id: p.id, action, value })
-    const rename = () => { send('rename', input.value.trim()); input.blur(); toast('名字已改') }
+    const rename = () => { send('rename', input.value.trim()); input.blur(); toast(t('settings.pets.toastRenamed')) }
     row.querySelector('[data-p=rename]').onclick = rename
     input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); rename() } }
     for (const b of row.querySelector('.seg').children) {
-      // Linux 版没有 GNOME 扩展时跟不了 Claude 窗口（外壳报 claudeWindow: false）：这个选项先置灰，她都待在桌面上
-      if (b.dataset.v === 'claude' && state?.claudeWindow === false) { b.disabled = true; b.title = '要先在「接入 Claude」里接入 GNOME 扩展，注销重新登录后才能待在 Claude 窗口里' }
+      // Linux 版没有 GNOME 扩展时跟不了 Claude 窗口、终端机窗口（外壳报 claudeWindow: false）：这两个选项先置灰，她都待在桌面上
+      if (b.dataset.v !== 'desktop' && state?.claudeWindow === false) { b.disabled = true; b.title = t(b.dataset.v === 'terminal' ? 'settings.pets.terminalWindowHint' : 'settings.pets.claudeWindowHint') }
+      else if (b.dataset.v === 'terminal') b.title = t('settings.pets.terminalHint')
       b.classList.toggle('on', b.dataset.v === p.mode || state?.claudeWindow === false && b.dataset.v === 'desktop')
-      b.onclick = () => { if (b.dataset.v !== p.mode) { send('mode', b.dataset.v); toast(b.dataset.v === 'desktop' ? '挪到桌面上' : '挪回 Claude 窗口里') } }
+      b.onclick = () => { if (b.dataset.v !== p.mode) { send('mode', b.dataset.v); toast(t({ desktop: 'settings.pets.toastToDesktop', terminal: 'settings.pets.toastToTerminal' }[b.dataset.v] || 'settings.pets.toastToClaude')) } }
     }
     const bye = row.querySelector('[data-p=dismiss]')
-    bye.onclick = () => { bye.disabled = true; send('dismiss'); toast(p.self ? '那我先走啦' : '已送走') }   // 每只都能送走（2026-11-27 起平级）
+    bye.onclick = () => { bye.disabled = true; send('dismiss'); toast(t(p.self ? 'settings.pets.toastLeaveSelf' : 'settings.pets.toastDismissed')) }   // 每只都能送走（2026-11-27 起平级）
     return row
   })
   $('pets').replaceChildren(...rows)
 }
-for (const b of document.querySelectorAll('[data-add-pet]')) b.onclick = () => { b.disabled = true; post({ cmd: 'pet', action: 'add', value: b.dataset.addPet }); toast('再来一只…') }
+for (const b of document.querySelectorAll('[data-add-pet]')) b.onclick = () => { b.disabled = true; post({ cmd: 'pet', action: 'add', value: b.dataset.addPet }); toast(t('settings.pets.toastAdd')) }
 
 // 接入 Claude：每一项 { id, label, note, installed, detail }，外壳自己改配置（不跑任何脚本）
 function renderIntegrations(list) {
   if (!list) return
   $('integrations').replaceChildren(...list.map(i => {
     const row = document.createElement('div'); row.className = 'item'
-    row.innerHTML = `<div class="label"></div><div class="ctl"><span class="tag"></span><button data-i="install"></button><button data-i="uninstall">撤销</button></div>`
+    row.innerHTML = `<div class="label"></div><div class="ctl"><span class="tag"></span><button data-i="install"></button><button data-i="uninstall" data-i18n="settings.claude.uninstall"></button></div>`
+    I18n.apply(row)
     row.querySelector('.label').textContent = i.label
     const shown = i.detail || i.note
     if (shown) { const n = document.createElement('small'); n.textContent = shown; if (i.warn) n.className = 'warn'; row.querySelector('.label').appendChild(n) }
     const tag = row.querySelector('.tag')
-    tag.textContent = i.installed ? '已接入' : '未接入'
+    tag.textContent = t(i.installed ? 'settings.claude.tagOn' : 'settings.claude.tagOff')
     tag.classList.toggle('ok', !!i.installed)
-    const install = row.querySelector('[data-i=install]'); install.textContent = i.installed ? '重新接入' : '接入'
+    const install = row.querySelector('[data-i=install]'); install.textContent = t(i.installed ? 'settings.claude.reinstall' : 'settings.claude.install')
     const uninstall = row.querySelector('[data-i=uninstall]'); uninstall.disabled = !i.installed
     for (const b of [install, uninstall]) b.onclick = () => {
-      b.disabled = true; toast(`正在${b.dataset.i === 'install' ? '接入' : '撤销'} ${i.label}…`)
+      b.disabled = true; toast(t(b.dataset.i === 'install' ? 'settings.claude.toastInstalling' : 'settings.claude.toastUninstalling', { label: i.label }))
       post({ cmd: 'integrate', target: i.id, action: b.dataset.i })
     }
     return row
@@ -352,18 +391,44 @@ function renderIntegrations(list) {
 // 外壳做完一件事后的提示（接入结果等）
 function notice(text) { toast(text) }
 
+// 颜色选择器：每个 .color-ctl 管一个颜色项和一个透明度项（data-color、data-opacity 是设置的键）。拖动时外壳只改内存、不整页重推，所以这里自己更新显示
+const colorControls = [...document.querySelectorAll('.color-ctl')].map(el => {
+  el.innerHTML = '<input type="color"><input type="range" min="0" max="100" step="1"><output class="val"></output><button data-i18n="settings.reset"></button>'
+  I18n.apply(el)
+  const [color, range, val, reset] = el.children, { color: colorKey, opacity: opacityKey } = el.dataset
+  const show = () => {
+    const label = t(el.dataset.i18nLabel)
+    color.setAttribute('aria-label', t('settings.look.colorAria', { label })); range.setAttribute('aria-label', t('settings.look.opacityAria', { label }))
+    const a = Appearance.resolve(state?.appearance)
+    if (document.activeElement !== color) color.value = a[colorKey]
+    if (document.activeElement !== range) range.value = Math.round(a[opacityKey] * 100)
+    val.textContent = Math.round(a[opacityKey] * 100) + '%'
+    reset.disabled = a[colorKey] === Appearance.DEFAULTS[colorKey] && a[opacityKey] === Appearance.DEFAULTS[opacityKey]
+  }
+  const change = (key, value) => { if (state) state.appearance = { ...state.appearance, [key]: value }; show(); post({ cmd: 'set', key, value }) }
+  color.oninput = () => change(colorKey, color.value)
+  range.oninput = () => change(opacityKey, +range.value / 100)
+  reset.onclick = () => { change(colorKey, Appearance.DEFAULTS[colorKey]); change(opacityKey, Appearance.DEFAULTS[opacityKey]) }
+  return show
+})
+// 外观开关（和 data-key 的开关一样，只是值放在 appearance 里；缺项是默认）
+for (const el of document.querySelectorAll('input[data-appearance]')) el.onchange = () => {
+  if (state) state.appearance = { ...state.appearance, [el.dataset.appearance]: el.checked }
+  post({ cmd: 'set', key: el.dataset.appearance, value: el.checked })
+}
 for (const el of document.querySelectorAll('input[data-key]')) el.onchange = () => post({ cmd: 'set', key: el.dataset.key, value: el.checked })
 for (const b of $('aura').children) b.onclick = () => post({ cmd: 'set', key: 'aura', value: b.dataset.v })
 for (const b of $('quotaStyle').children) b.onclick = () => post({ cmd: 'set', key: 'quotaStyle', value: b.dataset.v })
 for (const b of $('runMode').children) b.onclick = () => post({ cmd: 'set', key: 'runMode', value: b.dataset.v })
 for (const b of deskLayerSeg.children) b.onclick = () => post({ cmd: 'set', key: 'deskLayer', value: b.dataset.v })
+for (const b of vscodeSeg.children) b.onclick = () => post({ cmd: 'set', key: 'vscodeFollow', value: b.dataset.v })
 for (const b of document.querySelectorAll('[data-action]')) b.onclick = () => post({ cmd: 'action', name: b.dataset.action })
 // 锁链图标：锁着 = 两节扣在一起；解开 = 断开
 const LINK_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1a2.5 2.5 0 01-3.5-3.5l1-1"/></svg>'
 const LINK_OFF = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1a2.5 2.5 0 01-3.5-3.5l1-1M3 3l1.5 1.5M13 13l-1.5-1.5"/></svg>'
 function showLink(linked) {
   const b = $('textLink'); b.innerHTML = linked ? LINK_ON : LINK_OFF; b.classList.toggle('on', linked)
-  b.title = linked ? '锁着：文字跟着人物大小。点一下解开，单独调文字' : '已解开：文字单独调。点一下锁上，文字回到和人物一样大'
+  b.title = t(linked ? 'settings.look.textLinked' : 'settings.look.textUnlinked')
 }
 const pct = v => Math.round(v * 100) + '%'
 $('size').oninput = () => {
@@ -400,6 +465,7 @@ $('saveName').onclick = () => saveCustomName()
 $('resetName').onclick = () => saveCustomName(true)
 $('customName').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveCustomName() } }
 $('hideHotkey').onchange = () => post({ cmd: 'set', key: 'hideHotkey', value: $('hideHotkey').value })
+$('language').onchange = () => post({ cmd: 'set', key: 'language', value: $('language').value })
 
 // 标签页：记住上次看的是哪一页（存不下也没关系）
 const OLD_TABS = { quota: 'look', daily: 'physics' }   // 2026-11-27 并掉的两页：记住的、外壳点名的都换到新位置

@@ -25,9 +25,27 @@ namespace Claudia
         static double Scale => Store.Settings.TryGetValue("size", out var v) && (v is double || v is int || v is decimal) &&
                                Convert.ToDouble(v) >= 0.6 && Convert.ToDouble(v) <= 1.6 ? Convert.ToDouble(v) : 1;
         static bool ShowName => !(Store.Settings.TryGetValue("showName", out var v) && v is bool b && !b);
-        /// <summary>文字大小（只在解锁时用）和锁：没存过 = 锁着，文字跟着人物，和以前一样</summary>
-        static double TextScale => Store.Settings.TryGetValue("textSize", out var v) && (v is double || v is int || v is decimal) &&
-                                   Convert.ToDouble(v) >= 0.6 && Convert.ToDouble(v) <= 1.6 ? Convert.ToDouble(v) : 1;
+        /// <summary>文字大小显示 100% 实际是 TextBase 倍（同 web/text-size.js 的 TEXT_BASE）；textSize 存的是显示值，范围 0.6–1.6（同人物大小）</summary>
+        const double TextBase = 1.4;
+        /// <summary>文字大小的显示值（只在解锁时用）和锁：没存过 = 锁着，文字跟着人物。
+        /// 没有 textScaleV 的 settings.json 是旧版写的，textSize 存的是实际倍数（0.6–1.6）：除以 TextBase 取两位小数、夹进 0.6–1.6（1.4 → 1.0）；这个值下次存文字大小时随 textScaleV 一起换成新的</summary>
+        static double TextScale
+        {
+            get
+            {
+                if (!(Store.Settings.TryGetValue("textSize", out var v) && (v is double || v is int || v is decimal))) return 1;
+                var n = Convert.ToDouble(v);
+                var current = Store.Settings.TryGetValue("textScaleV", out var ver) && (ver is double || ver is int || ver is decimal) && Convert.ToDouble(ver) >= 2;
+                if (current) return n >= 0.6 && n <= 1.6 ? n : 1;
+                return n >= 0.6 && n <= 1.6 ? Math.Min(1.6, Math.Max(0.6, Math.Round(n / TextBase, 2))) : 1;
+            }
+        }
+        /// <summary>设置页拖文字大小：存显示值（夹进 0.6–1.6），记为新版格式和解锁</summary>
+        static void StoreTextScale(object value)
+        {
+            Store.Settings["textSize"] = Math.Min(1.6, Math.Max(0.6, Math.Round(Convert.ToDouble(value) * 100) / 100));
+            Store.Settings["textScaleV"] = 2; Store.Settings["textLinked"] = false;
+        }
         static bool TextLinked => !(Store.Settings.TryGetValue("textLinked", out var v) && v is bool b && !b);
         static string Num(double d) => d.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

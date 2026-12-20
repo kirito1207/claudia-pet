@@ -74,7 +74,7 @@ namespace Claudia
             catch (Exception e)
             {
                 Store.Log("自动重启失败: " + e.Message);
-                MessageBoxW(IntPtr.Zero, Store.AppName + " 的画面出了问题，自动重启没有成功。请手动重新打开。", Store.AppName, 0x10);
+                MessageBoxW(IntPtr.Zero, Say("dialog.renderRestartFailed", Store.AppName + " hit a graphics problem and could not restart by itself. Please reopen it."), Store.AppName, 0x10);
             }
             // 只终止自身。让内核回收已损坏的进程，跳过 CLR 终结器和 WebView2 COM 清理。
             // 设置在正常操作时已保存；此处不尝试在坏掉的界面上再次保存/释放控件。
@@ -103,11 +103,19 @@ namespace Claudia
             catch (Exception e) { Store.Log("渲染恢复接班失败: " + e.Message); return false; }
             if (args[3] == "stop")
             {
-                MessageBoxW(IntPtr.Zero, Store.AppName + " 的图形组件连续出错，已停止自动重启以免循环。请手动重新打开。设置和角色文件已保留。", Store.AppName, 0x30);
+                // 新进程还没读过设置：自己取一次语言（只读，不写文件）
+                try { Store.PeekApp(); Loc.Reload(); } catch { }
+                MessageBoxW(IntPtr.Zero, Say("dialog.renderRestartStopped", Store.AppName + " stopped restarting itself after repeated graphics errors, to avoid a loop. Please reopen it. Settings and character files are kept."), Store.AppName, 0x30);
                 return false;
             }
             Store.Log("渲染恢复接班：旧进程已退出，开始重新打开");
             return true;
+        }
+
+        /// <summary>这两个框在出了问题的进程里弹：取不到文字（语言文件读不了）就用英文备用句，不能因此不弹</summary>
+        static string Say(string key, string fallback)
+        {
+            try { return Loc.Has(key) ? Loc.T(key, ("app", Store.AppName)) : fallback; } catch { return fallback; }
         }
 
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();

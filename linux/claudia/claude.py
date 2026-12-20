@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import store
+from . import i18n, store
 
 PLUGIN_SEP = ":"
 
@@ -74,16 +74,21 @@ def _backup(path):
     return copy
 
 
+def _result(message, changed, backup):
+    """接入 / 撤销的结果：说明，空一行，改了哪个文件、备份在哪"""
+    return message + "\n\n" + i18n.t("integration.changed", file=changed) + ("\n" + i18n.t("integration.backup", file=backup) if backup else "")
+
+
 def set_plugin(install):
     pd = plugin_dir()
     if install and not (pd / ".claude-plugin" / "plugin.json").exists():
-        raise RuntimeError(f"没找到插件文件夹：{pd}\n请用完整的安装包重新安装 {store.APP_NAME}。")
+        raise RuntimeError(i18n.t("integration.pluginDirMissing", path=pd, app=store.APP_NAME))
     f = claude_settings()
     if not install and not plugin_installed():
-        return "没有接入过 Claude Code 插件，不用撤销。"
+        return i18n.t("integration.pluginNotInstalled")
     settings = store.read_json(f)
     if settings is None and f.exists():
-        raise RuntimeError(f"读不懂 {f}，这次没有改。")
+        raise RuntimeError(i18n.t("integration.unreadable", file=f))
     settings = settings or {}
     dirs = [d for d in _plugin_dirs(settings) if not _same_path(d, pd)]
     if install:
@@ -99,17 +104,16 @@ def set_plugin(install):
         settings.pop("env", None)
     backup = _backup(f)
     store.write_json(f, settings)
-    msg = "已接入 Claude Code 插件。新开的 Code 会话生效。" if install else "已撤销 Claude Code 插件。"
-    return msg + f"\n\n改了：{f}" + (f"\n备份：{backup}" if backup else "")
+    return _result(i18n.t("integration.pluginInstalled" if install else "integration.pluginRemoved"), f, backup)
 
 
 def set_mcp(install):
     f = desktop_config()
     if not install and not mcp_installed():
-        return "没有接入过 Claude 桌面端，不用撤销。"
+        return i18n.t("integration.mcpNotInstalled")
     cfg = store.read_json(f)
     if cfg is None and f.exists():
-        raise RuntimeError(f"读不懂 {f}，这次没有改。")
+        raise RuntimeError(i18n.t("integration.unreadable", file=f))
     cfg = cfg or {}
     servers = cfg.get("mcpServers")
     if not isinstance(servers, dict):
@@ -122,25 +126,24 @@ def set_mcp(install):
         cfg.pop("mcpServers", None)
     backup = _backup(f)
     store.write_json(f, cfg)
-    msg = "已接入 Claude 桌面端。完全退出 Claude 再打开后生效。" if install else "已撤销 Claude 桌面端的接入。重开 Claude 后生效。"
-    return msg + f"\n\n改了：{f}" + (f"\n备份：{backup}" if backup else "")
+    return _result(i18n.t("integration.mcpInstalled" if install else "integration.mcpRemoved"), f, backup)
 
 
 def seen_text():
     try:
         ts = float((store.STATE / "seen-plugin").read_text().strip())
     except (OSError, ValueError):
-        return "还没收到过消息：新开一个 Code 会话、让她干点活试试"
+        return i18n.t("integration.seenNever")
     ago = time.time() - ts
     if ago < 60:
-        when = "刚刚"
+        when = i18n.t("integration.agoNow")
     elif ago < 3600:
-        when = f"{int(ago // 60)} 分钟前"
+        when = i18n.t("integration.agoMinutes", n=int(ago // 60))
     elif ago < 86400:
-        when = f"{int(ago // 3600)} 小时前"
+        when = i18n.t("integration.agoHours", n=int(ago // 3600))
     else:
-        when = f"{int(ago // 86400)} 天前"
-    return "上次收到消息：" + when
+        when = i18n.t("integration.agoDays", n=int(ago // 86400))
+    return i18n.t("integration.seenAgo", ago=when)
 
 
 # ---------------- GNOME Shell 扩展（跟着 Claude 窗口） ----------------
@@ -183,16 +186,16 @@ def set_gnome_extension(install):
     from gi.repository import Gio
     st = _shell_settings()
     if st is None:
-        raise RuntimeError("这台电脑不是 GNOME 桌面，用不了这个扩展；她会一直待在桌面上。")
+        raise RuntimeError(i18n.t("linux.gnomeNotSession"))
     dst = extension_dst()
     if not install and not dst.exists() and EXTENSION_UUID not in st.get_strv("enabled-extensions"):
-        return "没有装过 GNOME 扩展，不用撤销。"
+        return i18n.t("linux.gnomeNotInstalled")
     enabled = [u for u in st.get_strv("enabled-extensions") if u != EXTENSION_UUID]
     disabled = [u for u in st.get_strv("disabled-extensions") if u != EXTENSION_UUID]
     if install:
         src = extension_src()
         if not (src / "metadata.json").exists():
-            raise RuntimeError(f"没找到扩展文件夹：{src}\n请用完整的安装包重新安装 {store.APP_NAME}。")
+            raise RuntimeError(i18n.t("linux.gnomeFolderMissing", path=src, app=store.APP_NAME))
         tmp = dst.with_name(dst.name + ".new")
         if tmp.exists():
             shutil.rmtree(tmp)
@@ -208,27 +211,26 @@ def set_gnome_extension(install):
     st.set_strv("disabled-extensions", disabled)
     Gio.Settings.sync()
     if install:
-        return ("已装好 GNOME 扩展。\n\n注销电脑、重新登录后生效（是 Ubuntu 的登录，Claude 账号不受影响）。"
-                "生效后，在「位置与多开」里把她改成待在「Claude 窗口里」。" + f"\n\n装在：{dst}")
-    return "已撤销 GNOME 扩展。注销重新登录后完全卸掉；在那之前她已经待在桌面上了。"
+        return i18n.t("linux.gnomeInstalled") + "\n\n" + i18n.t("linux.gnomeInstalledAt", path=dst)
+    return i18n.t("linux.gnomeUninstalled")
 
 
 def integrations(extension_running=False):
     plugin, mcp = plugin_installed(), mcp_installed()
     rows = [
-        {"id": "plugin", "label": "Claude Code 插件", "installed": plugin,
-         "note": "Code 会话的工作状态和额度；会话开始时叫她出来。新开的会话生效",
+        {"id": "plugin", "label": i18n.t("integration.plugin.label"), "installed": plugin,
+         "note": i18n.t("integration.plugin.note"),
          "detail": seen_text() if plugin else None},
-        {"id": "mcp", "label": "Claude 桌面端（MCP）", "installed": mcp,
-         "note": "Claude 一打开就叫她出来，只用对话时也在（对话里没有工作状态）。重开 Claude 生效"},
+        {"id": "mcp", "label": i18n.t("integration.mcp.label"), "installed": mcp,
+         "note": i18n.t("integration.mcp.note")},
     ]
     if gnome_session():
         installed = extension_installed()
         rows.append({
-            "id": "gnome", "label": "GNOME 扩展（跟着 Claude 窗口）", "installed": installed,
-            "note": "Wayland 下她自己看不到 Claude 的窗口，要这个扩展告诉她。接入后注销电脑、重新登录一次生效（不是 Claude 账号）",
-            "detail": "正在运行：可以在「位置与多开」里让她待在 Claude 窗口里" if extension_running
-            else "已装好，注销电脑、重新登录后生效" if installed else None,
+            "id": "gnome", "label": i18n.t("linux.gnomeLabel"), "installed": installed,
+            "note": i18n.t("linux.gnomeNote"),
+            "detail": i18n.t("linux.gnomeRunning") if extension_running
+            else i18n.t("linux.gnomePending") if installed else None,
         })
     return rows
 
@@ -340,31 +342,41 @@ USER_QUIT_FLAG = store.DATA / "user-quit"
 
 
 def launch(args):
-    """起一个独立的进程（新会话、不继承输入输出）：插件和 MCP 都是 Claude 的子进程，Claude 关掉时不能把她一起带走"""
+    """起一个独立的进程（新会话、不继承输入输出）：插件和 MCP 都是 Claude 的子进程，Claude 关掉时不能把她一起带走。
+    返回 (成没成, 成了是进程号、没成是原因)"""
     try:
         # MCP 服务一直开着：桌宠退出后要收掉，不然留一个僵尸进程
         p = store.reap(subprocess.Popen([store.launcher(), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True, cwd=str(Path.home())))
-        return f"已打开（独立进程 {p.pid}）"
+        return True, str(p.pid)
     except OSError as e:
-        return "打开失败：" + str(e)
+        return False, str(e)
 
 
-def ensure():
-    """Claude Code 插件、桌面端 MCP 用它把桌宠叫出来；返回这次的结果（写进日志）"""
+def log_launch(origin, ok, detail):
+    store.log(f"{origin}：" + (f"已打开（独立进程 {detail}）" if ok else f"打开失败：{detail}"))
+
+
+def ensure(origin):
+    """Claude Code 插件、桌面端 MCP 用它把桌宠叫出来；结果写进日志（origin：谁叫的）。叫出来了返回 True"""
     if pet_running("leader"):   # 有负责人就是在跑（每只平级，见 pethub.py）
-        return "已经在跑"
+        store.log(f"{origin}：已经在跑")
+        return False
     if USER_QUIT_FLAG.exists():
         quit_at = USER_QUIT_FLAG.stat().st_mtime
         claude_at = claude_started_at()
         if claude_at is None or claude_at <= quit_at:
-            return "不打开：你从菜单退出过，这个 Claude 是在那之前就开着的"
-    return launch([BY_CLAUDE_ARG])
+            store.log(f"{origin}：不打开：你从菜单退出过，这个 Claude 是在那之前就开着的")
+            return False
+    ok, detail = launch([BY_CLAUDE_ARG])
+    log_launch(origin, ok, detail)
+    return ok
 
 
 def mcp_serve():
     """写在 Claude 桌面端配置里的本地 MCP 服务：不提供工具，只借 MCP 的生命周期把她叫出来。一行一个 JSON-RPC 消息"""
-    store.log("MCP 服务启动：" + ensure())
+    store.log("MCP 服务启动")
+    ensure("mcp")
     out = sys.stdout
     for line in sys.stdin:
         line = line.strip()
@@ -384,14 +396,14 @@ def mcp_serve():
                 "protocolVersion": p.get("protocolVersion") if isinstance(p.get("protocolVersion"), str) else "2024-11-05",
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": store.APP_NAME, "version": store.version()},
-                "instructions": store.APP_NAME + " 是 Claude 娘桌宠，只借这个连接跟着 Claude 打开和关闭，不提供工具。",
+                "instructions": i18n.t("cli.mcp.instructions", app=store.APP_NAME),
             }
         elif method == "ping":
             reply["result"] = {}
         elif method == "tools/list":
             reply["result"] = {"tools": []}
         else:
-            reply["error"] = {"code": -32601, "message": f"{store.APP_NAME} 不提供这个功能：{method}"}
+            reply["error"] = {"code": -32601, "message": i18n.t("cli.mcp.unsupported", app=store.APP_NAME, method=method)}
         try:
             out.write(json.dumps(reply, ensure_ascii=False) + "\n")
             out.flush()

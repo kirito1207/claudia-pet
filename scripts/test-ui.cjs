@@ -1,14 +1,41 @@
 // Requires Playwright (NODE_PATH may point to the bundled runtime's node_modules).
 const { chromium } = require('playwright');
 const fs = require('fs');
+const { launchOptions, readCharacter } = require('./lib/i18n-test.cjs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const assert = require('assert/strict');
 const root = path.resolve(__dirname, '..');
+const I18n = require('../web/i18n.js');
+I18n.use('zh-CN');
+const T = I18n.t;   // expectations come from web/i18n/zh-CN.json, not from literals
+const Appearance = require('../web/appearance.js');
+const TextSize = require('../web/text-size.js');
+// 文字大小显示 100% = 实际 1.4 倍（web/text-size.js）：默认（锁着、人物 100%）k = 1.4；显示值夹在 0.6–1.6（同人物大小）；锁着时显示的是人物大小
+assert.equal(TextSize.TEXT_BASE, 1.4);
+assert.equal(TextSize.layout(1, TextSize.effectiveText(1, 1, true)).k, 1.4);
+assert.equal(TextSize.layout(1.6, TextSize.effectiveText(1.6, 1, true)).k, 1.4, 'locked text follows the character at any size');
+assert.equal(TextSize.effectiveText(1, 1, false), 1.4);
+assert.equal(TextSize.effectiveText(1, undefined, false), 1.4, 'no stored text size is 100%');
+assert.equal(TextSize.effectiveText(1, 1.2, false), 1.4 * 1.2);
+assert.equal(TextSize.effectiveText(1, 1.6, false), 1.4 * 1.6);
+assert.equal(TextSize.effectiveText(1, 9, false), 1.4 * 1.6, 'shown text size is clamped to 160%');
+assert.equal(TextSize.effectiveText(1, 0.1, false), 1.4 * 0.6, 'shown text size is clamped to 60%');
+assert.equal(TextSize.effectiveText(1, 'x', false), 1.4, 'garbage is 100%');
+assert.deepEqual([TextSize.shownText(1.3, 0.8, true), TextSize.shownText(1.3, 0.8, false)], [1.3, 0.8]);
+assert.deepEqual(TextSize.layout(1, 1.4), { k: 1.4, w: 582, h: 441, foot: 87 }, 'the default canvas');
+// 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
+assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
+assert.deepEqual(Appearance.resolve({ bubbleBg: 'red', bubbleBgOpacity: 1.01, nameText: '#12345', nameTextOpacity: -0.1 }), Appearance.DEFAULTS);
+assert.deepEqual(Appearance.resolve({ bubbleBg: 7, bubbleBgOpacity: '.5', bubbleText: null, bubbleTextOpacity: NaN, textHalo: 'no' }), Appearance.DEFAULTS);
+assert.equal(Appearance.DEFAULTS.textHalo, true);
+assert.equal(Appearance.resolve({ textHalo: false }).textHalo, false);
+assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await chromium.launch(launchOptions);
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'zh-CN' });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
@@ -52,15 +79,39 @@ const root = path.resolve(__dirname, '..');
     const two = [{ id: 'main', index: 1, self: true, name: 'claudia', mode: 'claude' }, { id: 'p2', index: 2, name: '', mode: 'desktop' }]
     await page.evaluate(([s, pets]) => setState({ ...s, deskLayer: 'yield', pets, maxPets: 5 }), [state, [...two, { id: 'p3', index: 3, name: '', mode: 'desktop', online: false }]])
     assert.deepEqual(await petRows(), ['main', 'p2', 'p3'])
-    assert.ok((await page.locator('.pet-row[data-pet="p3"]').textContent()).includes('还在出来的路上'))
-    assert.equal(await page.locator('.pet-row[data-pet="p3"] .seg .on').textContent(), '桌面上', 'a pet added to the desktop shows the desktop before it reports in')
+    assert.ok((await page.locator('.pet-row[data-pet="p3"]').textContent()).includes(T('settings.pets.tagOffline')))
+    assert.equal(await page.locator('.pet-row[data-pet="p3"] .seg .on').textContent(), T('settings.pets.rowOnDesktop'), 'a pet added to the desktop shows the desktop before it reports in')
     await page.evaluate(([s, pets]) => setState({ ...s, deskLayer: 'top', pets, maxPets: 5 }), [state, two.slice(0, 1)])
     assert.deepEqual(await petRows(), ['main'])
     assert.equal(await page.evaluate(() => deskLayerSeg.querySelector('.on')?.dataset.v), 'top', 'desk layer must follow later states')
     await page.evaluate(s => setState({ ...s, pets: [{ id: 'p2', index: 1, self: true, name: '', mode: 'claude' }] }), state)
     assert.deepEqual(await petRows(), ['p2'])
+    // 「VS Code」：所有桌宠共用，放在名单外面；只在有一只待在终端机窗口里时才能选；Linux 多一句说明；外壳没报这一项（旧外壳）就整行不显示
+    const vscodeUi = () => page.evaluate(() => ({ on: vscodeSeg.querySelector('.on')?.dataset.v, disabled: [...vscodeSeg.children].map(b => b.disabled), shown: !!vscodeSeg.offsetParent, linux: !!$('vscodeLinuxNote').offsetParent, sharedRow: !!vscodeSeg.closest('.pet-row') }));
+    const vsPets = mode => [{ id: 'main', index: 1, self: true, name: 'claudia', mode }, { id: 'p2', index: 2, name: '', mode: 'desktop' }];
+    await page.evaluate(([s, pets]) => { setState({ ...s, vscodeFollow: 'panel', platform: 'windows', pets, maxPets: 5 }); showTab('pets') }, [state, vsPets('claude')]);
+    assert.deepEqual(await vscodeUi(), { on: 'panel', disabled: [true, true, true], shown: true, linux: false, sharedRow: false }, 'VS Code row is greyed out while no pet is in a terminal');
+    await page.evaluate(([s, pets]) => setState({ ...s, vscodeFollow: 'panel', platform: 'windows', pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.deepEqual(await vscodeUi(), { on: 'panel', disabled: [false, false, false], shown: true, linux: false, sharedRow: false }, 'VS Code row is enabled once a pet is in a terminal');
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#vscodeFollow [data-v="off"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'vscodeFollow', value: 'off' }]);
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#vscodeFollow [data-v="window"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'vscodeFollow', value: 'window' }]);
+    for (const v of ['window', 'off', 'panel']) {
+      await page.evaluate(([s, pets, v]) => setState({ ...s, vscodeFollow: v, pets, maxPets: 5 }), [state, vsPets('terminal'), v]);
+      assert.equal((await vscodeUi()).on, v, 'the VS Code choice follows later states');
+    }
+    await page.evaluate(([s, pets]) => setState({ ...s, pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).on, 'panel', 'no stored VS Code choice shows the default panel');
+    await page.evaluate(([s, pets]) => setState({ ...s, vscodeFollow: 'panel', platform: 'linux', pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).linux, true, 'Linux shows the note that panel behaves like off');
+    await page.evaluate(([s, pets]) => setState({ ...s, pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).shown, false, 'a shell that does not report vscodeFollow hides the row');
     await page.evaluate(() => showTab('look'));
     assert.equal(await page.locator('#deskLayer').isVisible(), false);
+    assert.equal(await page.locator('#vscodeFollow').isVisible(), false);
     for (const tab of ['look','pets','claude','general']) {
       await page.evaluate(tab => showTab(tab), tab);
       for (const width of [388,528]) {
@@ -69,6 +120,75 @@ const root = path.resolve(__dirname, '..');
       }
       await page.screenshot({path:path.join(root,`build/${tab}-settings.png`),fullPage:true});
     }
+    // 额度显示：文字 / 额度条 / 关闭；没存过 = 文字
+    await page.evaluate(() => showTab('look'));
+    const quotaOn = () => page.evaluate(() => [...$('quotaStyle').children].filter(b => b.classList.contains('on')).map(b => b.dataset.v));
+    assert.deepEqual(await quotaOn(), ['text']);
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#quotaStyle [data-v="off"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'quotaStyle', value: 'off' }]);
+    await page.evaluate(s => setState({ ...s, quotaStyle: 'off' }), state);
+    assert.deepEqual(await quotaOn(), ['off']);
+    // 颜色与透明度：没存过 = 默认值；改颜色、拖滑块、还原都交给外壳
+    await page.evaluate(() => showTab('look'));
+    const colorRow = key => page.locator(`.color-ctl[data-color="${key}"]`);
+    const colorRead = async key => ({ color: await colorRow(key).locator('input[type=color]').inputValue(), opacity: await colorRow(key).locator('input[type=range]').inputValue(),
+      label: await colorRow(key).locator('output').textContent(), canReset: await colorRow(key).locator('button').isEnabled() });
+    const sent = () => page.evaluate(() => messages.splice(0));
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: '#336699', bubbleBgOpacity: .4 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#336699', opacity: '40', label: '40%', canReset: true });
+    await sent();
+    await colorRow('bubbleBg').locator('input[type=color]').fill('#ff0000');
+    await colorRow('bubbleBg').locator('input[type=range]').fill('30');
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ff0000' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .3 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ff0000', opacity: '30', label: '30%', canReset: true });
+    await colorRow('bubbleBg').locator('button').click();
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'bubbleBg', value: '#ffffff' }, { cmd: 'set', key: 'bubbleBgOpacity', value: .95 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false });
+    // 三组颜色共用同一个控件：每一组各管自己的两个键，每组有各自的默认值
+    assert.equal(await page.locator('.color-ctl').count(), 3);
+    assert.deepEqual(await colorRead('bubbleText'), { color: '#4a2418', opacity: '100', label: '100%', canReset: false });
+    assert.deepEqual(await colorRead('nameText'), { color: '#6b4a3a', opacity: '100', label: '100%', canReset: false });
+    await colorRow('nameText').locator('input[type=color]').fill('#204060');
+    await colorRow('bubbleText').locator('input[type=range]').fill('60');
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'nameText', value: '#204060' }, { cmd: 'set', key: 'bubbleTextOpacity', value: .6 }]);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'one group does not move another');
+    // 文字白边开关：缺项 = 开；关掉交给外壳；状态里是关就显示关
+    const haloSwitch = page.locator('input[data-appearance="textHalo"]');
+    assert.equal(await haloSwitch.isChecked(), true);
+    await sent();
+    await haloSwitch.evaluate(el => el.click());
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textHalo', value: false }]);
+    await page.evaluate(s => setState({ ...s, appearance: { textHalo: false } }), state);
+    assert.equal(await haloSwitch.isChecked(), false);
+    await page.evaluate(s => setState({ ...s }), state);
+    assert.equal(await haloSwitch.isChecked(), true);
+    await page.evaluate(s => setState({ ...s, appearance: { bubbleBg: 'red', bubbleBgOpacity: 7 } }), state);
+    assert.deepEqual(await colorRead('bubbleBg'), { color: '#ffffff', opacity: '95', label: '95%', canReset: false }, 'a bad stored value shows the default');
+    // 文字大小：滑块 60%–160%；锁着显示人物大小；点锁解开后文字大小等于当前人物大小（任何人物大小下实际大小不变）
+    await page.evaluate(s => setState({ ...s, quotaStyle: undefined }), state);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').min, $('textSize').max, $('textSizeVal').textContent]), ['0.6', '1.6', '100%']);
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 1.6 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '160%');
+    await page.evaluate(s => setState({ ...s, textLinked: false, textSize: 0.6 }), state);
+    assert.equal(await page.locator('#textSizeVal').textContent(), '60%');
+    await page.evaluate(s => setState({ ...s, size: 0.8 }), state);
+    await sent();
+    await page.locator('#textLink').click();
+    assert.deepEqual(await sent(), [{ cmd: 'set', key: 'textSize', value: 0.8 }], 'unlocking keeps the text where it is: shown value = character size');
+    // 人物 150%（超过旧的 120% 上限）锁着：滑块和标签都是 150%，点锁送出 150%，解开后滑块和标签仍是 150%，实际文字（1.4 × 显示值）不变
+    await page.evaluate(s => setState({ ...s, size: 1.5 }), state);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').value, $('textSizeVal').textContent]), ['1.5', '150%']);
+    await sent();
+    await page.locator('#textLink').click();
+    const unlocked = await sent();
+    assert.deepEqual(unlocked, [{ cmd: 'set', key: 'textSize', value: 1.5 }], 'unlocking at character size 150% posts 1.5');
+    const shellKeeps = TextSize.shownText(1.5, unlocked[0].value, false);   // 外壳存下来的显示值（夹进 0.6–1.6）
+    assert.equal(TextSize.effectiveText(1.5, shellKeeps, false), TextSize.effectiveText(1.5, undefined, true), 'unlocking at 150% keeps the actual text size');
+    await page.evaluate(([s, kept]) => setState({ ...s, size: 1.5, textLinked: false, textSize: kept }), [state, shellKeeps]);
+    assert.deepEqual(await page.evaluate(() => [$('textSize').value, $('textSizeVal').textContent]), ['1.5', '150%'], 'the unlocked slider still reads 150%');
+    await page.evaluate(s => setState(s), state);
     await page.evaluate(() => showTab('physics'));
     await page.locator('#idleFrequency [data-v="lively"]').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.key === 'idleFrequency' && m.value === 'lively')));
@@ -82,10 +202,10 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => { messages.length = 0 });
     await page.locator('#checkNow').click();
     assert.ok(await page.evaluate(() => messages.some(m => m.cmd === 'action' && m.name === 'checkUpdate')), 'check now goes to the shell');
-    assert.equal(await page.locator('#updateNote').textContent(), '正在检查…');
+    assert.equal(await page.locator('#updateNote').textContent(), T('settings.about.updateChecking'));
     assert.equal(await page.locator('#checkNow').isDisabled(), true);
     await page.evaluate(s => setState({ ...s, appVersion: '0.5.1', update: { latest: '0.5.1', newer: false, checkedAt: 1764300100 } }), state);
-    assert.match(await page.locator('#updateNote').textContent(), /已是最新/);
+    assert.match(await page.locator('#updateNote').textContent(), new RegExp(T('settings.about.updateLatest', { when: '.*' }).replace(/[()]/g, '\\$&')));
     assert.equal(await page.locator('#openRelease').isVisible(), false);
     assert.equal(await page.locator('#checkNow').isDisabled(), false);
     await page.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
@@ -101,7 +221,7 @@ const root = path.resolve(__dirname, '..');
       return count;
     }));
     assert.deepEqual(stepCounts, [600, 600, 600, 600], 'body clock must average 60 steps per second across refresh rates');
-    const info = JSON.parse(fs.readFileSync(path.join(root, 'characters/claude/character.json'), 'utf8'));
+    const info = readCharacter(path.join(root, 'characters/claude'));
     info.poses = {};
     for (const file of fs.readdirSync(path.join(root, 'characters/claude')).filter(f => f.endsWith('.webp'))) {
       const key = file.replace('.webp', '').split('-')[0];
@@ -117,7 +237,7 @@ const root = path.resolve(__dirname, '..');
     await page.setViewportSize({ width: 380, height: 362 });
     await page.evaluate(info => {
       init({ characters: { claude: info } }); setCharacter('claude', true);
-      setQuota('claude', { text: '5小时 剩余 60% ｜ 本周 剩余 70%', bars: [{ label: '5小时', left: .6 }, { label: '本周', left: .7 }] });
+      setQuota('claude', { bars: [{ kind: 'five_hour', left: .6 }, { kind: 'seven_day', left: .7 }] });
       setQuotaStyle('bars');
     }, info);
     await page.waitForTimeout(650);
@@ -133,6 +253,79 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await page.evaluate(() => messages.filter(m => m.hitRects).length), updates, 'unchanged hit regions were resent');
     await page.evaluate(() => setShowName(true));
     await page.waitForFunction(() => messages.at(-1)?.hitRects?.length === 3);
+    // 脚底到画布底边（feetGap）：名牌和额度都关着时报「脚到底边」那段空位；开着时报画布底边到最下面那行文字（减点击区域外留的 4 像素）的空位，跟着实际内容走；开关、文字大小、额度行数一变马上重报。
+    // 都关着时这段空位 = 底栏最小高度 62 × max(1, k) + 人物框下面的 9.4（舞台 241 × (1 - 21.1% - 75%)），默认 k = 1.4：87 + 9.4 ≈ 96
+    const feetPage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await feetPage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await feetPage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      const feet = () => feetPage.evaluate(() => messages.at(-1)?.feetGap);
+      const feetIs = (test, why) => feetPage.waitForFunction(`(() => { const g = messages.at(-1)?.feetGap; return ${test} })()`, null, { timeout: 4000 }).catch(async () => { throw new Error(`${why}: last feetGap ${JSON.stringify(await feet())}`) });
+      // 独立量：画布底边 - 最下面那个看得见的名牌或额度的底边 - 4（不到 0 按 0）；都看不见时 null
+      const labelGap = () => feetPage.evaluate(() => {
+        const vis = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().height >= 1 };
+        const el = [$('quota'), $('caption')].find(vis);
+        return el ? innerHeight - el.getBoundingClientRect().bottom - 4 : null;
+      });
+      const feetMatchesLabels = async why => {
+        const want = Math.max(0, await labelGap() ?? NaN);   // 文字已经贴到底边（底栏被撑满）时报 0
+        assert.ok(!Number.isNaN(want), `${why}: a label must be visible`);
+        await feetIs(`Math.abs(g - ${want}) <= 1.5`, `${why}: expected about ${want.toFixed(1)}`);
+        return want;
+      };
+      const layout = TextSize.layout(1, TextSize.effectiveText(1, 1, true));   // k 1.4, 582 x 441
+      await feetPage.setViewportSize({ width: layout.w, height: layout.h });
+      await feetPage.evaluate(([info, textSize, linked]) => {
+        init({ characters: { claude: info } }); setCharacter('claude', true); setSizes(1, textSize, linked);
+        setShowName(false); setQuotaStyle('off');
+      }, [info, 1, true]);
+      await feetPage.waitForFunction(() => charId === 'claude');
+      await feetIs('g >= 95 && g <= 98', 'nameplate and quota hidden at text 100% must report the 87 + 9.4 px under the feet');
+      // 独立量一遍：画布高 - #body 底边（页面静止时量，Q 弹、呼吸会让包围盒有几像素的偏差）
+      const measured = await feetPage.evaluate(() => { const b = $('body').getBoundingClientRect(); return innerHeight - b.bottom });
+      assert.ok(Math.abs(measured - await feet()) <= 3, `feetGap ${await feet()} must match the measured feet-to-bottom ${measured}`);
+      await feetPage.evaluate(() => setShowName(true));
+      await feetPage.evaluate(() => setName('claude', 'Claudia'));
+      const nameOnly = await feetMatchesLabels('a shown nameplate alone must leave only its own height under the feet');
+      await feetPage.evaluate(() => setShowName(false));
+      await feetIs('g >= 95 && g <= 98', 'hiding the nameplate again must report the gap again');
+      await feetPage.evaluate(() => setQuotaStyle('text'));
+      await feetIs('g >= 95 && g <= 98', 'a text quota with no data shows nothing and must keep the feet-to-bottom gap');
+      await feetPage.evaluate(() => setQuota('claude', { lines: ['额度一行'] }));
+      const oneRow = await feetMatchesLabels('a one-row text quota alone must leave only its own height under the feet');
+      await feetPage.evaluate(() => setQuota('claude', { lines: ['额度第一行', '额度第二行', '额度第三行', '额度第四行'] }));
+      const fourRows = await feetMatchesLabels('a four-row text quota must be re-reported with a smaller gap');
+      assert.ok(fourRows < oneRow - 20, `four quota rows (${fourRows}) must leave less room than one row (${oneRow})`);
+      await feetPage.evaluate(() => setQuotaStyle('bars'));
+      await feetMatchesLabels('a quota shown as bars must follow its own height');
+      await feetPage.evaluate(() => setShowName(true));
+      const both = await feetMatchesLabels('nameplate and quota both shown must leave only the text height under the feet');
+      assert.ok(both < nameOnly, `both labels (${both}) must leave less room than the nameplate alone (${nameOnly})`);
+      await feetPage.evaluate(() => { setShowName(false); setQuotaStyle('off'); });
+      await feetIs('g >= 95 && g <= 98', 'turning both labels off must report the gap again');
+      // 文字大小变了（k 变小，底栏回到最小 62）：空位跟着重报 = 62 + 9.4。窗口还没跟着变（网页比画布大，refit 等比放大）时报的仍是画布像素；窗口再跟上也一样
+      const small = TextSize.layout(1, TextSize.effectiveText(1, 0.6, false));
+      await feetPage.evaluate(() => setSizes(1, 0.6, false));
+      await feetIs('g >= 70 && g <= 73', 'a smaller text size must report its own gap (62 + 9.4) before the window follows');
+      await feetPage.setViewportSize({ width: small.w, height: small.h });
+      await feetPage.waitForTimeout(300);
+      await feetIs('g >= 70 && g <= 73', 'the gap must stay the same once the window has the new size');
+    } finally { await feetPage.close(); }
+    // 名牌、额度都没有内容（没有角色）时文字大小一变，点击区域不变，只有空位变：也要重报
+    const barePage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await barePage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await barePage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      await barePage.setViewportSize({ width: 582, height: 441 });
+      await barePage.evaluate(() => { setSizes(1, 1, true); setMotionActive(true); setShowName(false); setQuotaStyle('off'); });
+      await barePage.waitForFunction(() => messages.at(-1)?.feetGap > 0);
+      await barePage.waitForTimeout(400);
+      await barePage.evaluate(() => { messages.length = 0; setSizes(1, 0.6, false); });
+      await barePage.waitForFunction(() => messages.length > 0);
+      await barePage.waitForTimeout(400);
+      const bare = await barePage.evaluate(() => messages.map(m => m.feetGap));
+      assert.ok(bare.length === 1 && bare[0] >= 70 && bare[0] <= 73, `a change of the gap alone (hit regions the same) must still be reported once, got ${JSON.stringify(bare)}`);
+    } finally { await barePage.close(); }
     const before = await page.locator('#quota').boundingBox();
     await page.evaluate(() => { setBehavior({ squashAmount: .25 }); landingImpact(1400) });
     await page.waitForTimeout(65);
@@ -223,6 +416,43 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await page.evaluate(()=>clickSequence.busy),true,'Q bounce must ignore the system reduced-motion flag (Linux desktops without animations report it)');
     await page.waitForFunction(()=>!clickSequence.busy);
     await page.waitForFunction(() => active.naturalWidth > 0);
+    // 外观设置：不设 = 默认样式（下面几个数是默认页面量出来的）；设了就变；透明度走颜色的 alpha，不动显示 / 隐藏用的 opacity
+    await page.evaluate(() => { say('外观测试'); });
+    await page.waitForTimeout(350);
+    const bubbleLook = () => page.evaluate(() => { const cs = getComputedStyle($('bubble'));
+      return { bg: cs.backgroundColor, border: cs.borderTopColor, opacity: cs.opacity, inline: $('bubble').style.opacity }; });
+    const bubbleToday = { bg: 'rgba(255, 255, 255, 0.95)', border: await page.evaluate(() => getComputedStyle($('bubble')).borderTopColor), opacity: '1', inline: '' };
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'bubble before any setAppearance');
+    await page.evaluate(() => setAppearance({}));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'setAppearance({}) is the default');
+    await page.evaluate(() => setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }));
+    assert.deepEqual(await bubbleLook(), { ...bubbleToday, bg: 'rgba(16, 32, 48, 0.5)' }, 'bubble colour and opacity; border stays the accent colour');
+    await page.evaluate(() => setAppearance({ bubbleBgOpacity: 0 }));
+    assert.equal((await bubbleLook()).bg, 'rgba(255, 255, 255, 0)');
+    await page.evaluate(() => setAppearance({ bubbleBg: 'red', bubbleBgOpacity: 2 }));
+    assert.deepEqual(await bubbleLook(), bubbleToday, 'invalid values fall back to the default');
+    await page.evaluate(() => { setAppearance({ bubbleBg: '#102030', bubbleBgOpacity: .5 }); say(''); });
+    await page.waitForTimeout(350);
+    assert.equal((await bubbleLook()).opacity, '0', 'hiding the bubble still works with a custom background');
+    await page.evaluate(() => { setAppearance({}); say('外观测试'); });
+    await page.waitForTimeout(350);
+    // 气泡文字、名字+额度文字：默认、设值、颜色和透明度分开管；名牌和额度永远同色同透明度
+    const textLook = () => page.evaluate(() => { const g = id => { const cs = getComputedStyle($(id)); return [cs.color, cs.opacity] };
+      return { bubble: g('bubble'), caption: g('caption'), quota: g('quota') }; });
+    const textToday = { bubble: ['rgb(74, 36, 24)', '1'], caption: ['rgb(107, 74, 58)', '1'], quota: ['rgb(107, 74, 58)', '1'] };
+    assert.deepEqual(await textLook(), textToday, 'text colours before any setAppearance');
+    await page.evaluate(() => setAppearance({}));
+    assert.deepEqual(await textLook(), textToday, 'setAppearance({}) keeps the text colours');
+    await page.evaluate(() => setAppearance({ bubbleText: '#112233', bubbleTextOpacity: .6 }));
+    assert.deepEqual(await textLook(), { ...textToday, bubble: ['rgba(17, 34, 51, 0.6)', '1'] }, 'bubble text colour is the colour alpha, not the opacity property');
+    await page.evaluate(() => setAppearance({ nameText: '#204060', nameTextOpacity: .5 }));
+    assert.deepEqual(await textLook(), { ...textToday, caption: ['rgb(32, 64, 96)', '0.5'], quota: ['rgb(32, 64, 96)', '0.5'] }, 'name and quota share one colour and one opacity');
+    await page.evaluate(() => setAppearance({ nameText: 'blue', bubbleTextOpacity: 3 }));
+    assert.deepEqual(await textLook(), textToday, 'invalid values fall back to the default');
+    await page.evaluate(() => setAppearance({}));
+    // setSizes：默认（锁着、显示 100%）按 1.4 倍排版，外壳按它设窗口
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1, true)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 582, h: 441, foot: 87 }, '1.4']);
+    assert.deepEqual(await page.evaluate(() => [JSON.parse(setSizes(1, 1.2, false)), getComputedStyle(document.documentElement).getPropertyValue('--k')]), [{ w: 582, h: 382 + Math.round(147 * (1.4 * 1.2 - 1)), foot: Math.round(62 * 1.4 * 1.2) }, String(1.4 * 1.2)]);
     assert.equal(await page.evaluate(() => typeof setTucked), 'undefined');
     assert.deepEqual(errors, []);
     console.log('PASS: settings layout, quota isolation, motion clarity and real browser rAF horizontal fling');

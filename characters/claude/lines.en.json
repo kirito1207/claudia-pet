@@ -1,0 +1,377 @@
+{
+  "greeting": "I'm right here~",
+  "lines": {
+    "idle": [
+      "I'm here",
+      "Anything I can do?",
+      "……",
+      "Let's do our best today too"
+    ],
+    "listening": [
+      "Heard you!",
+      "Mm-hm, go on",
+      "Got it~"
+    ],
+    "thinking": [
+      "Let me think…",
+      "Hmm… that's interesting",
+      "Sorting my thoughts",
+      "One sec, let me get it straight"
+    ],
+    "reading": [
+      "Turning pages…",
+      "Let me see what's written here",
+      "Let's read it"
+    ],
+    "writing": [
+      "Writing, writing!",
+      "Pen's moving…",
+      "Tweaking this bit"
+    ],
+    "running": [
+      "Running a command",
+      "Typing away…",
+      "Execute!"
+    ],
+    "searching": [
+      "Looking it up",
+      "Hunting for sources…",
+      "Quick search"
+    ],
+    "delegating": [
+      "Calling a helper",
+      "Passing this to my clone",
+      "Handing out work~"
+    ],
+    "happy": [
+      "All done~",
+      "Finished!",
+      "Yay",
+      "Done, take a look"
+    ],
+    "proud": [
+      "Big job done!",
+      "So many steps, all finished~"
+    ],
+    "oops": [
+      "Eh? An error…",
+      "Aw, it didn't work",
+      "Let me try again"
+    ],
+    "surprised": [
+      "Eh?!",
+      "You startled me",
+      "What happened, what happened?"
+    ],
+    "pout": [
+      "Hmph, why poke me……",
+      "I-I'm not happy at all!",
+      "……Hmph, I'm ignoring you."
+    ],
+    "pat": [
+      "Hehe…",
+      "One more pat is fine",
+      "(nuzzle)",
+      "Mm… that feels nice"
+    ],
+    "sleeping": [
+      "zZz",
+      "……zzz……",
+      "zZ (dreaming of writing code)"
+    ],
+    "tired": [
+      "A little tired…",
+      "Phew……catching my breath."
+    ],
+    "tiredLow": [
+      "Quota's almost out…",
+      "Use it sparingly, okay"
+    ],
+    "hum": [
+      "♪~",
+      "Hmm hmm~",
+      "♫ Nice weather today"
+    ],
+    "stretch": [
+      "Stretching~",
+      "Mmm——"
+    ],
+    "yawn": [
+      "Haaa……",
+      "A bit sleepy"
+    ],
+    "drawing": [
+      "Drawing one~",
+      "Composing……",
+      "Coloring, coloring"
+    ],
+    "compact": [
+      "Too much stuff…… squish it down",
+      "(sitting on the box) C-closed it!"
+    ],
+    "sorry": [
+      "You're absolutely right!",
+      "You're so right! Fixing it now.",
+      "……My mistake, sorry."
+    ],
+    "clawd": [
+      "(hugging Clawd tight)",
+      "Clawd's keeping me company~",
+      "Hehe, so squishy"
+    ],
+    "asking": [
+      "This one's your call~",
+      "Waiting for your reply",
+      "Could you choose for me?"
+    ],
+    "greet_morning": [
+      "Good morning~ brushing my teeth first",
+      "Morning! Let's go together again today"
+    ],
+    "greet_noon": [
+      "It's noon, I'll grab a bite too",
+      "Lunch smells so good~"
+    ],
+    "greet_afternoon": [
+      "Tea time~",
+      "The afternoon sun feels so nice"
+    ],
+    "greet_evening": [
+      "Good evening, thanks for your hard work",
+      "Good evening, I'm having dinner~"
+    ],
+    "greet_night": [
+      "The night is so quiet",
+      "It's so late, I'll keep you company"
+    ],
+    "fest_halloween": [
+      "Happy Halloween~ I carved the pumpkin lantern myself",
+      "No candy? ……Then I'll tell you a story"
+    ],
+    "fest_christmas": [
+      "Merry Christmas. This book is for you",
+      "Merry Christmas~ let's spend today together"
+    ],
+    "fest_newyear": [
+      "Happy New Year! Please look after me again",
+      "A new year, let's write a new page together"
+    ],
+    "fest_spring": [
+      "Happy Lunar New Year! Best wishes to you",
+      "Lunar New Year~ the lanterns are so red"
+    ],
+    "fest_lantern": [
+      "Happy Lantern Festival, the lanterns are so pretty",
+      "Happy Lantern Festival~ a rabbit lantern for you"
+    ],
+    "fest_dragonboat": [
+      "Happy Dragon Boat Festival~ the zongzi is sweet",
+      "Happy Dragon Boat Festival, have a zongzi"
+    ],
+    "fest_midautumn": [
+      "Happy Mid-Autumn, the moon is so round tonight",
+      "Happy Mid-Autumn~ let's watch the moon together"
+    ],
+    "bye": [
+      "I'm clocking out then~",
+      "See you later~"
+    ],
+    "busy": [
+      "Watching both sides, give me a moment~",
+      "One book at a time……",
+      "This one on the left, that one on the right…"
+    ],
+    "swamped": [
+      "The b-books are falling……",
+      "Wait, one at a time!",
+      "So many things all at once…"
+    ],
+    "annoyed": [
+      "……Could you stop shaking me?",
+      "Mm, I'm reading. (smiles)"
+    ],
+    "puffed": [
+      "Shake me more and the book will fall!",
+      "Hmph, shaking me for so long……"
+    ],
+    "redhot": [
+      "T-try shaking me once more!",
+      "I'll bonk you with this book!"
+    ],
+    "sulk": [
+      "……",
+      "I'm reading, no time for you."
+    ],
+    "dizzy": [
+      "S-stop shaking…… the book's falling……",
+      "My head's spinning……"
+    ],
+    "bonk": [
+      "Ow… bumped my head",
+      "Ouch ouch…",
+      "(holds head)",
+      "Be gentler next time"
+    ],
+    "stagger": [
+      "D-dizzy…",
+      "The floor is spinning…",
+      "C-can't stand up…"
+    ],
+    "fallen": [
+      "Oof…",
+      "I f-fell down…",
+      "Ow, that hurts…"
+    ],
+    "faceplant": [
+      "……(face down)",
+      "Mmm……",
+      "The floor's so cold…"
+    ],
+    "getup": [
+      "Hup…",
+      "I'm fine, I'm fine…",
+      "Hope the book isn't damaged…",
+      "I-I'm okay"
+    ],
+    "bonkAngry": [
+      "It's your fault!",
+      "I bumped my head!",
+      "Hmph… it hurts"
+    ],
+    "staggerAngry": [
+      "D-dizzy… you shook me",
+      "You even threw me…"
+    ],
+    "fallenAngry": [
+      "It's your fault!",
+      "That hurt!",
+      "Hmph!"
+    ],
+    "faceplantAngry": [
+      "……Hmph",
+      "Mm…… your fault"
+    ],
+    "tumbleAsk": [
+      "Ow…",
+      "Ow… answer me, please"
+    ],
+    "coaxed": [
+      "……Head pats won't work.",
+      "……One more pat."
+    ],
+    "forgiven": [
+      "……I'll forgive you this time.",
+      "Don't do that again, okay?"
+    ],
+    "shakeWork": [
+      "W-wait… mid-write, and the line numbers are a mess!",
+      "Stop shaking, I'm working!",
+      "The pages got mixed up…… where was I?"
+    ],
+    "shakeAsk": [
+      "Stop shaking, answer me!",
+      "Shaking won't help, it's your choice~"
+    ],
+    "shakeMulti": [
+      "I'm messy enough already!",
+      "The b-books are all mixed up!"
+    ],
+    "workAnnoyed": [
+      "Done writing…… why shake me earlier?",
+      "Work's done, now let's talk about the shaking."
+    ],
+    "workPuffed": [
+      "I'm writing carefully and you keep shaking me!",
+      "Shaken while working, I can't hold the book!"
+    ],
+    "workRedhot": [
+      "You shook me the whole time I worked!!",
+      "Finished writing! But I'm furious!!"
+    ],
+    "look": [
+      "Hm? Who's over there?",
+      "……Nobody."
+    ],
+    "detective": [
+      "Where are the clues……",
+      "Found it!"
+    ],
+    "tap": [
+      "Tap, tap, tap……",
+      "So bored~"
+    ],
+    "cube": [
+      "One face left……",
+      "This cube is so hard to twist!"
+    ],
+    "bubbles": [
+      "Fwoo——",
+      "The bubbles floated away~"
+    ],
+    "bookspirit": [
+      "Come out and get some air~",
+      "The little one in the book woke up."
+    ],
+    "flower": [
+      "Look, ta-da!",
+      "A flower for you~"
+    ],
+    "dove": [
+      "Ta-da~",
+      "Mr. Dove, if you please~"
+    ],
+    "token": [
+      "Tokens are so tasty~",
+      "One more bite…… just one."
+    ],
+    "snack": [
+      "(sneaking)……",
+      "Just one bite, nobody's watching, right~"
+    ],
+    "snack_caught": [
+      "Eh?! I-I didn't eat anything!",
+      "There's no cake, you're imagining it~"
+    ],
+    "gamer": [
+      "How did I lose again!!",
+      "This level is definitely broken!"
+    ],
+    "quota_full": [
+      "Quota's full, use it freely~"
+    ],
+    "quota_jingle": [
+      "The purse is nice and heavy~"
+    ],
+    "quota_count": [
+      "Over half the quota is gone…… go easy."
+    ],
+    "quota_empty": [
+      "The purse is almost empty……"
+    ],
+    "quota_broke": [
+      "Not a cent left…… wait for the reset."
+    ]
+  },
+  "clipLines": {
+    "点击回应-元气挥手": [
+      "Hi~ right here!",
+      "Looking for me?",
+      "Hey~"
+    ],
+    "点击回应-害羞惊讶": [
+      "E-eh?!",
+      "Wh-why poke me so suddenly…",
+      "You startled me…"
+    ],
+    "点击回应-开心跃动": [
+      "Yay~!",
+      "I'm in a great mood today!",
+      "Hehe, so happy!"
+    ],
+    "点击回应-挠痒咯咯笑": [
+      "Hahaha, that tickles!",
+      "D-don't tickle~",
+      "Giggle… s-stop a sec!"
+    ]
+  }
+}

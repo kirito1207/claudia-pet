@@ -17,13 +17,14 @@ namespace Claudia
             {
                 ["version"] = Store.Version + " Windows", ["platform"] = "windows", ["appVersion"] = Store.Version,
                 ["size"] = Scale, ["textSize"] = TextScale, ["textLinked"] = TextLinked, ["showName"] = ShowName,
-                ["aura"] = AuraMode, ["quotaStyle"] = QuotaStyle,
+                ["aura"] = AuraMode, ["quotaStyle"] = QuotaStyle, ["appearance"] = Appearance.Stored(Store.Settings),
                 ["clickBounce"] = SettingOn("clickBounce"), ["tumbleActions"] = SettingOn("tumbleActions"), ["idleEnabled"] = SettingOn("idleEnabled"), ["idleFrequency"] = IdleFrequency,
                 ["notifyResults"] = Store.AppOn("notifyResults"), ["notifyWaiting"] = Store.AppOn("notifyWaiting"), ["notifyBackgroundOnly"] = Store.AppOn("notifyBackgroundOnly"),
                 ["physicsEnabled"] = PhysicsEnabled, ["ceilingBounce"] = CeilingBounce,
                 ["physics"] = PhysicsRanges.ToDictionary(k => k.Key, k => PhysicsValue(k.Key)), ["physicsRanges"] = PhysicsRangesForPage(),
+                ["language"] = Store.App.TryGetValue("language", out var lang) && lang is string ls ? ls : "auto", ["locale"] = Loc.Current,
                 ["hideHotkey"] = HideHotkey, ["hotkeyFailed"] = hotkeyFailed && isLeader,
-                ["hotkeys"] = new[] { new Dictionary<string, object> { ["id"] = "off", ["label"] = "不用快捷键" } }
+                ["hotkeys"] = new[] { new Dictionary<string, object> { ["id"] = "off", ["label"] = Loc.T("hotkey.off") } }
                     .Concat(HotkeyChoices.Select(h => new Dictionary<string, object> { ["id"] = h.id, ["label"] = h.label })).ToList(),
                 ["character"] = current,
                 ["characters"] = Characters().Select(c =>
@@ -42,7 +43,7 @@ namespace Claudia
                 ["integrations"] = ClaudeIntegrations(),
                 ["runMode"] = Store.Standalone ? "standalone" : "claude",
                 ["pets"] = PetList(), ["maxPets"] = Store.MaxPets,
-                ["deskLayer"] = DeskLayer,
+                ["deskLayer"] = DeskLayer, ["vscodeFollow"] = Store.VsCodeFollow,   // 所有桌宠共用
                 ["clickThrough"] = ClickThrough,   // 所有桌宠共用
                 ["checkUpdates"] = Store.AppOn("checkUpdates"), ["update"] = UpdateCheck.ForPage(isLeader && updateChecking),   // 检查更新（UpdateCheck.cs）
             };
@@ -71,23 +72,28 @@ namespace Claudia
                             Store.Settings["size"] = v; Store.SaveSettingsSoon(); ApplySizes(v);
                             return;
                         case "textSize":   // 单独调文字：同时记为解锁
-                            Store.Settings["textSize"] = Math.Min(1.6, Math.Max(0.6, Math.Round(Convert.ToDouble(value) * 100) / 100));
-                            Store.Settings["textLinked"] = false; Store.SaveSettingsSoon(); ApplySizes();
+                            StoreTextScale(value); Store.SaveSettingsSoon(); ApplySizes();
                             return;   // 同上；解锁状态这一页自己已经改了
                         case "textLinked": Store.Settings["textLinked"] = !(value is bool lb) || lb; Store.SaveSettings(); ApplySizes(); break;
                         case "showName": Store.Settings["showName"] = on; Store.SaveSettings(); Js($"setShowName({(on ? "true" : "false")})"); break;
-                        case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;   // 共用设置：负责人重新注册
+                        case "hideHotkey": if (value is string hk) SetApp("hideHotkey", hk); break;
+                        case "language": if (value is string lg) SetApp("language", lg); break;   // 共用设置：所有桌宠一起换
                         case "quotaStyle":
-                            if (value is string qs && (qs == "text" || qs == "bars")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
+                            if (value is string qs && (qs == "text" || qs == "bars" || qs == "off")) { Store.Settings["quotaStyle"] = qs; Store.SaveSettings(); Js($"setQuotaStyle({Q(qs)})"); }
                             break;
                         case "runMode":   // 所有几只共用（Store.SetStandalone），别的那几只一秒内跟上
                             if (value is string rm && (rm == "claude" || rm == "standalone")) { Store.SetStandalone(rm == "standalone"); CheckRunMode(); }
                             break;
                         case "deskLayer": SetDeskLayer(value); break;
+                        case "vscodeFollow": if (value is string vf && Array.IndexOf(Store.VsCodeFollows, vf) >= 0) SetApp("vscodeFollow", vf); break;   // 共用设置：大家一起换
                         case "clickThrough": if (value is bool) SetClickThrough(on); break;
                         case "aura":
                             if (value is string m && (m == "auto" || m == "on" || m == "off")) { Store.Settings["auraMode"] = m; Store.SaveSettings(); Js($"setAuraMode({Q(m)})"); }
                             break;
+                        default:   // 外观：颜色、透明度、白边（Appearance.cs）。同滑块：只改内存、文件停下再写，这一页自己已经显示了新值，不用整页重推
+                            if (!Appearance.IsKey(key)) break;
+                            if (Appearance.Accepts(key, value)) { Store.Settings[key] = value; Store.SaveSettingsSoon(); Js($"setAppearance({Store.Json.Serialize(Appearance.Stored(Store.Settings))})"); }
+                            return;
                     }
                     break;
                 case "resetPhysics":

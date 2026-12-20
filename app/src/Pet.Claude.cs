@@ -65,9 +65,9 @@ namespace Claudia
             try
             {
                 var f = Path.Combine(Store.State, "seen-plugin");
-                if (!File.Exists(f) || !double.TryParse(File.ReadAllText(f).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ts)) return "还没收到过消息：新开一个 Code 会话、让她干点活试试";
+                if (!File.Exists(f) || !double.TryParse(File.ReadAllText(f).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ts)) return Loc.T("integration.seenNever");
                 var ago = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts;
-                return "上次收到消息：" + (ago < 60 ? "刚刚" : ago < 3600 ? $"{(int)(ago / 60)} 分钟前" : ago < 86400 ? $"{(int)(ago / 3600)} 小时前" : $"{(int)(ago / 86400)} 天前");
+                return Loc.T("integration.seenAgo", ("ago", ago < 60 ? Loc.T("integration.agoNow") : ago < 3600 ? Loc.T("integration.agoMinutes", ("n", (int)(ago / 60))) : ago < 86400 ? Loc.T("integration.agoHours", ("n", (int)(ago / 3600))) : Loc.T("integration.agoDays", ("n", (int)(ago / 86400)))));
             }
             catch { return null; }
         }
@@ -78,11 +78,11 @@ namespace Claudia
             var mcp = McpInstalled();
             return new List<Dictionary<string, object>>
             {
-                new Dictionary<string, object> { ["id"] = "plugin", ["label"] = "Claude Code 插件", ["installed"] = plugin,
-                    ["note"] = "Code 会话的工作状态和额度；会话开始时叫她出来。新开的会话生效",
+                new Dictionary<string, object> { ["id"] = "plugin", ["label"] = Loc.T("integration.plugin.label"), ["installed"] = plugin,
+                    ["note"] = Loc.T("integration.plugin.note"),
                     ["detail"] = plugin ? SeenText() : null },
-                new Dictionary<string, object> { ["id"] = "mcp", ["label"] = "Claude 桌面端（MCP）", ["installed"] = mcp,
-                    ["note"] = "Claude 一打开就叫她出来，只用对话时也在（对话里没有工作状态）。重开 Claude 生效" },
+                new Dictionary<string, object> { ["id"] = "mcp", ["label"] = Loc.T("integration.mcp.label"), ["installed"] = mcp,
+                    ["note"] = Loc.T("integration.mcp.note") },
             };
         }
 
@@ -95,19 +95,19 @@ namespace Claudia
                 else if (target == "mcp") message = SetMcp(install);
                 else return;
             }
-            catch (Exception e) { message = "没有完成：" + e.Message; Store.Log($"接入 {target} 失败: {e}"); }
+            catch (Exception e) { message = Loc.T("integration.failed", ("error", e.Message)); Store.Log($"接入 {target} 失败: {e}"); }
             Store.Log($"接入 {target} {(install ? "install" : "uninstall")}：{message}");
-            MessageBox.Show(message, Store.AppName + " · 接入 Claude", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(message, Loc.T("title.integration", ("app", Store.AppName)), MessageBoxButton.OK, MessageBoxImage.Information);
             PushSettings();
         }
 
         internal static string SetPlugin(bool install)
         {
             if (install && !File.Exists(Path.Combine(PluginDir, ".claude-plugin", "plugin.json")))
-                throw new InvalidOperationException("没找到插件文件夹：" + PluginDir + "\n请用完整的安装包重新安装 " + Store.AppName + "。");
+                throw new InvalidOperationException(Loc.T("integration.pluginDirMissing", ("path", PluginDir), ("app", Store.AppName)));
             var file = ClaudeSettings;
             var settings = Store.ReadJson(file);
-            if (settings == null && File.Exists(file)) throw new InvalidDataException("读不懂 " + file + "，这次没有改。");
+            if (settings == null && File.Exists(file)) throw new InvalidDataException(Loc.T("integration.unreadable", ("file", file)));
             settings = settings ?? new Dictionary<string, object>();
             var dirs = PluginDirs(settings).Where(d => !SamePath(d, PluginDir) && !SamePath(d, OldPluginDir)).ToList();
             if (install) dirs.Add(PluginDir);
@@ -116,15 +116,14 @@ namespace Claudia
             if (env.Count == 0) settings.Remove("env");
             var backup = Backup(file);
             Store.WriteJson(file, settings);
-            return (install ? "已接入 Claude Code 插件。新开的 Code 会话生效。" : "已撤销 Claude Code 插件。")
-                + $"\n\n改了：{file}" + (backup != null ? $"\n备份：{backup}" : "");
+            return Loc.T(install ? "integration.pluginInstalled" : "integration.pluginRemoved") + ChangedNote(file, backup);
         }
 
         internal static string SetMcp(bool install)
         {
             var file = DesktopConfig;
             var cfg = Store.ReadJson(file);
-            if (cfg == null && File.Exists(file)) throw new InvalidDataException("读不懂 " + file + "，这次没有改。");
+            if (cfg == null && File.Exists(file)) throw new InvalidDataException(Loc.T("integration.unreadable", ("file", file)));
             cfg = cfg ?? new Dictionary<string, object>();
             if (!(cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers)) cfg["mcpServers"] = servers = new Dictionary<string, object>();
             servers.Remove(OldMcpKey);
@@ -133,9 +132,11 @@ namespace Claudia
             if (servers.Count == 0) cfg.Remove("mcpServers");
             var backup = Backup(file);
             Store.WriteJson(file, cfg);
-            return (install ? "已接入 Claude 桌面端。完全退出 Claude 再打开后生效。" : "已撤销 Claude 桌面端的接入。重开 Claude 后生效。")
-                + $"\n\n改了：{file}" + (backup != null ? $"\n备份：{backup}" : "");
+            return Loc.T(install ? "integration.mcpInstalled" : "integration.mcpRemoved") + ChangedNote(file, backup);
         }
+
+        static string ChangedNote(string file, string backup) =>
+            "\n\n" + Loc.T("integration.changed", ("file", file)) + (backup != null ? "\n" + Loc.T("integration.backup", ("file", backup)) : "");
 
         /// <summary>改之前留一份：&lt;文件&gt;.bak-claudia-时间；只留最近 3 份</summary>
         static string Backup(string file)

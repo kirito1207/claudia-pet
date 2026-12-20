@@ -2,16 +2,18 @@
 // Requires Playwright (NODE_PATH may point to the bundled runtime's node_modules).
 const { chromium } = require('playwright')
 const fs = require('fs')
+const { launchOptions, readCharacter, readJson } = require('./lib/i18n-test.cjs');
 const path = require('path')
 const { pathToFileURL } = require('url')
 const assert = require('assert/strict')
 const root = path.resolve(__dirname, '..')
 const dir = path.join(root, 'characters/claude')
+const zhLocale = readJson(path.join(root, 'web/i18n/zh-CN.json'))
 const url = f => pathToFileURL(f).href
 
 // 和 Store.Manifest 同一套规则：文件名去掉 -2、-3 是姿态名；anim\ 里是精灵图
 function manifest() {
-  const info = JSON.parse(fs.readFileSync(path.join(dir, 'character.json'), 'utf8').replace(/^﻿/, ''))
+  const info = readCharacter(dir)
   info.poses = {}
   for (const f of fs.readdirSync(dir).filter(f => /\.(webp|png)$/i.test(f)).sort()) {
     const stem = f.replace(/\.[^.]+$/, '')
@@ -46,9 +48,9 @@ function manifest() {
   // 帧数不满 120 的两张，配置里要把结束帧写对
   assert.equal(m.characters.claude.animations.qingtuan.to, 93); assert.equal(m.characters.claude.animations.fest_newyear.to, 118)   // 元旦里有吃糖葫芦（2026-11-10 起）
 
-  const browser = await chromium.launch({ channel: 'msedge', headless: true })
+  const browser = await chromium.launch(launchOptions)
   try {
-    const page = await browser.newPage({ viewport: { width: 580, height: 640 } })
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 580, height: 640 } })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: msg => window.messages.push(msg) } } })
@@ -105,42 +107,25 @@ function manifest() {
     // 累了（2026-11-25 用户定）：不再在额度低时常驻；闲置随机动作里，5 小时 / 本周剩 ≤15% 时 1/3 抽到，平时是普通一员
     assert.deepEqual(await page.evaluate(() => {
       const saved = quota[charId], rand = Math.random, r = []
-      quota[charId] = { low: true, bars: [{ label: '5小时', left: .5 }, { label: '本周', left: .12 }] }
+      quota[charId] = { low: true, bars: [{ kind: 'five_hour', left: .5 }, { kind: 'seven_day', left: .12 }] }
       r.push(restPose(), idleAnimations().includes('tired'))
       Math.random = () => .2; r.push(tiredFirst(['hum', 'tired']))
       Math.random = () => .5; const rest = ['hum', 'tired']; r.push(tiredFirst(rest), rest.join())
-      quota[charId] = { low: false, bars: [{ label: '5小时', left: .4 }, { label: '花费', left: .05 }] }
+      quota[charId] = { low: false, bars: [{ kind: 'five_hour', left: .4 }, { kind: 'spend_limit', left: .05 }] }
       Math.random = () => .2; const normal = ['hum', 'tired']; r.push(tiredFirst(normal), normal.join())
       Math.random = rand; quota[charId] = saved
       return r }), ['idle', true, true, false, 'hum', false, 'hum,tired'], 'tired is an idle action: one in three when 5h or weekly quota is at or below 15%, an ordinary pick otherwise, and never a resting pose')
     assert.equal(await page.evaluate(() => transientMs('tired') >= 6000 && anim('tired').frames), 100, 'tired plays its 100 frames (15 fps) once')
-    await page.evaluate(() => setPose('delegating', true))
-    await page.waitForFunction(() => pose === 'delegating' && sheet?.img && sheet.to === 187)
+    // 派活（2026-12-19 用户定）：主角不播派活原片（两个固定小人），setPose / show / 菜单点播的 delegating 一律换成待机
     assert.deepEqual(await page.evaluate(() => {
-      const frames = [sheet.frame, sheet.fps]
-      sheet.frame = 186
-      sheetStep(sheet); frames.push(sheet.frame)
-      sheetStep(sheet); frames.push(sheet.frame)
-      sheet.frame = 100
-      show('thinking', true); frames.push(sheet.frame, sheet.to, sheet.cycle, sheet.fps)
-      cancelExit()
-      return frames
-    }), [0, 24, 187, 58, 179, 239, null, 24], 'delegating (24 fps, 240 frames since 2026-11-26) must summon the helpers, loop 58-187, and on leaving jump to the closest frame near the loop end (exit.jump) and play the close to 239')
-    assert.deepEqual(await page.evaluate(() => {
-      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('idle', true); holdUntil = 0; shownAt = 0
-      show('delegating', true)
-      const r = [pose, holdUntil - Date.now() > 7000]
-      show('thinking', true); r.push(pose, !!exiting)
-      show('asking', true); r.push(!!exiting && exiting.pose === 'delegating')
-      cancelExit(); clearTimeout(pending); holdUntil = 0
+      cancelExit(); exitedFrom = null; clearTimeout(pending); setPose('reading', true); shownAt = 0
+      const r = [], played = () => decodeURIComponent(sheet?.url || '').includes('派活')
+      setPose('delegating', true); r.push(pose, played())
+      setPose('reading', true); show('delegating', true); r.push(pose, played())
+      setPose('reading', true); showNow('delegating'); r.push(pose, played())
+      cancelExit(); clearTimeout(pending)
       return r
-    }), ['delegating', true, 'delegating', false, true], 'delegating from Claude holds through its first loop (other states wait), but asking cuts in at once through the closing segment')
-    assert.deepEqual(await page.evaluate(() => {
-      showNow('delegating')
-      const r = [playThrough('delegating'), sheet.cycle, sheet.to, menuThrough, holdUntil]
-      show('thinking', true); r.push(pose, !!exiting)
-      return r
-    }), [true, null, 239, 'delegating', 0, 'thinking', false], 'delegating from the menu plays the whole clip once, and a Claude state meanwhile switches straight over without the close')
+    }), ['idle', false, 'idle', false, 'idle', false], 'delegating from Claude or the menu plays idle, never the 派活 clip')
     await page.evaluate(() => setPose('asking', true))
     await page.waitForFunction(() => pose === 'asking' && sheet?.img && sheet.to === 59)
     assert.deepEqual(await page.evaluate(() => {
@@ -325,7 +310,7 @@ function manifest() {
       const r = await page.evaluate(() => { pose = null; show('pat', true); const n = decodeURIComponent(sheet.url.split('/').pop()).replace('.webm', ''); return [n, $('bubble').textContent] })
       clipSaid[r[0]] = r[1]
     }
-    const clipInfo = JSON.parse(fs.readFileSync(path.join(root, 'characters/claude/character.json'), 'utf8')).clipLines
+    const clipInfo = readCharacter(path.join(root, 'characters/claude')).lineTables['zh-CN'].clipLines
     assert.equal(Object.keys(clipSaid).length, 4, `saw clips ${Object.keys(clipSaid)}`)
     for (const [n, line] of Object.entries(clipSaid)) assert.ok(clipInfo[n]?.includes(line), `${n} said "${line}", not its own line`)
     assert.ok(await page.evaluate(() => { pose = null; show('pout', true); return linesOf('pout').includes($('bubble').textContent) }), 'pout keeps its own lines')
@@ -361,7 +346,7 @@ function manifest() {
       return { ...seen, pose, bubbleAfter: $('bubble').textContent }
     })
     assert.equal(wake.poseDuring, 'sleeping'); assert.ok(wake.minFrame >= 124, `wake started at ${wake.minFrame}`)
-    assert.equal(wake.gaps, 0); assert.equal(wake.pose, 'idle'); assert.equal(wake.bubble, '唔…你回来啦'); assert.equal(wake.bubbleAfter, '唔…你回来啦')
+    assert.equal(wake.gaps, 0); assert.equal(wake.pose, 'idle'); assert.equal(wake.bubble, zhLocale['pet.wake']); assert.equal(wake.bubbleAfter, zhLocale['pet.wake'])
     // 点醒时醒来那段放 2 倍（2026-11-27 用户定）：原速 43 帧 / 12fps ≈ 3.6 秒，2 倍约 1.8 秒
     await page.evaluate(() => { clearTimeout(revertTimer); pose = null; setPose('sleeping', true) }); await waitSheet()
     const quickWake = await page.evaluate(async () => {

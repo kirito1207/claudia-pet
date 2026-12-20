@@ -44,7 +44,7 @@ namespace Claudia
         readonly Dictionary<string, string> stamps = new Dictionary<string, string>();
         Forms.NotifyIcon tray;
         SettingsWindow settings;
-        const double BaseWidth = 380, BaseHeight = 362;   // 380：派活里左边的小人跑到最远时 330 还会被切掉（2026-11-26）；之前 260 → 330 是为了派活的小布偶（2026-11-24）
+        const double BaseWidth = 582, BaseHeight = 382;   // 高 382：头顶多留 20 给小卡片排在气泡和头之间。宽 582：人物两边各站三个小角色，最外一个的人身最远一帧离中线 288，再各留 3 像素刚好放得下（排法见 web/minis.js 的 SCALE、FIRST_DX、PITCH，web/text-size.js 的 BASE 同值）
         // 文字大小：网页按「人物大小、文字大小」算出的画布（网页 CSS 尺寸），窗口 = 画布 × 人物大小（app/web/text-size.js）
         double pageW = BaseWidth, pageH = BaseHeight;
         double pageFoot = 62;      // 画布底栏高（网页像素）
@@ -60,8 +60,9 @@ namespace Claudia
             claudePids = FollowNative.ClaudeAppPids();
             claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
             wasStandalone = Store.Standalone;
-            desktopMode = WantDesktop();
-            Store.Log($"运行方式：{(wasStandalone ? "独立运行" : "跟着 Claude")}，{(desktopMode ? "待在桌面上" : "待在 Claude 窗口里")}");
+            var area = WantArea();
+            desktopMode = area == Area.Desktop; terminalMode = area == Area.Terminal;
+            Store.Log($"运行方式：{(wasStandalone ? "独立运行" : "跟着 Claude")}，{(desktopMode ? "待在桌面上" : terminalMode ? "待在终端机窗口里" : "待在 Claude 窗口里")}");
             current = Store.Settings.TryGetValue("character", out var c) && c is string s ? s : "claude";
 
             // 先放屏幕外，拿到窗口句柄后按像素摆到保存的位置（大小在 HandleCreated 里按当时所在屏幕的缩放重设）
@@ -138,7 +139,7 @@ namespace Claudia
                     ready = false;
                     if (!a.IsSuccess) { Store.Log("桌宠页面加载失败: " + a.WebErrorStatus); return; }
                     LoadCharacters();
-                    await core.ExecuteScriptAsync($"init({ManifestJson}); setCharacter({Q(current)}, true); setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setQuotaStyle({Q(QuotaStyle)}); setBehavior({Store.Json.Serialize(BehaviorState())}); setPointerBridge(true)");   // 鼠标由网页交给外壳（见 HandlePointer）
+                    await core.ExecuteScriptAsync($"init({ManifestJson}); setLanguage({Q(Loc.Current)}); setCharacter({Q(current)}, true); setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setQuotaStyle({Q(QuotaStyle)}); setAppearance({Store.Json.Serialize(Appearance.Stored(Store.Settings))}); setBehavior({Store.Json.Serialize(BehaviorState())}); setPointerBridge(true)");   // 鼠标由网页交给外壳（见 HandlePointer）
                     // 刚更新完（上次打开的是别的版本）：让她说一声
                     var last = Store.Settings.TryGetValue("lastVersion", out var lv) ? lv as string : null;
                     // 「新功能」页看到哪一版了（设置里的小红点用）：没记过时，老用户按上次的版本算（有没看过的就亮），新安装按当前版本（不亮）。要在下面改掉 lastVersion 之前记
@@ -147,7 +148,7 @@ namespace Claudia
                     ready = true;
                     UpdateHitRects();
                     UpdatePageHidden();
-                    if (RenderRecovery.Ready()) tray?.ShowBalloonTip(6000, Store.AppName, "上次画面出了问题，现已重新打开。", Forms.ToolTipIcon.Info);
+                    if (RenderRecovery.Ready()) tray?.ShowBalloonTip(6000, Store.AppName, Loc.T("notice.renderRecovered"), Forms.ToolTipIcon.Info);
                     ApplySizes(anchor: Anchor.Corner);   // 解锁过文字大小的：按画布重设窗口，左上角不动（锁着的尺寸不变）
                     stamps.Clear();
                     Poll();
@@ -162,7 +163,7 @@ namespace Claudia
                         if (!(Store.Json.DeserializeObject(a.WebMessageAsJson) is Dictionary<string, object> m)) return;
                         if (m.TryGetValue("hitRects", out var rects) && rects is object[] regions)
                         {
-                            if (core == web?.CoreWebView2) { hitRects = regions; UpdateHitRects(); }
+                            if (core == web?.CoreWebView2) AcceptHitReport(regions, m);
                             return;
                         }
                         if (core == web?.CoreWebView2 && HandlePointer(m)) return;   // 按下 / 拖动 / 单击 / 右键（见 Pet.Mouse.cs）
@@ -182,7 +183,7 @@ namespace Claudia
             catch (Exception e)
             {
                 Store.Log("WebView2 初始化失败: " + e);
-                MessageBox.Show("桌宠画面启动失败：\n" + e.Message + "\n\n日志：" + Path.Combine(Store.Data, "windows.log"), Store.AppName);
+                MessageBox.Show(Loc.T("dialog.webStartFailed", ("error", e.Message), ("log", Path.Combine(Store.Data, "windows.log"))), Store.AppName);
             }
         }
 

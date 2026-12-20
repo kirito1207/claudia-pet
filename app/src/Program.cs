@@ -65,6 +65,8 @@ namespace Claudia
         [STAThread]
         static void Main(string[] args)
         {
+            // 不开界面的入口（--ensure、--mcp、--connect、--disconnect）：先按设置里的语言取文字，不迁移也不写 app.json
+            if (args.Any(a => a == "--ensure" || a == "--mcp" || a == "--connect" || a == "--disconnect")) { Store.PeekApp(); Loc.Reload(); }
             // 两个给 Claude 用的入口：不开窗口，做完就走（--mcp 一直到 Claude 关掉连接）
             if (Array.IndexOf(args, "--ensure") >= 0) { Store.Log("--ensure：" + Ensure.Run()); return; }
             if (Array.IndexOf(args, "--mcp") >= 0) { Mcp.Run(); return; }
@@ -82,19 +84,19 @@ namespace Claudia
                     {
                         if (t == "plugin") msg = Pet.SetPlugin(install);
                         else if (t == "mcp") msg = Pet.SetMcp(install);
-                        else throw new ArgumentException("不认识：" + t);
+                        else throw new ArgumentException(Loc.T("cli.unknownTarget", ("target", t)));
                     }
                     catch (Exception e)
                     {
                         Environment.ExitCode = 1;
-                        msg = "没有完成：" + e.Message;
+                        msg = Loc.T("integration.failed", ("error", e.Message));
                     }
                     Store.Log($"{flag} {t}：{msg.Replace("\n", " ")}");
                     Console.WriteLine($"[{t}] {msg}");
                 }
                 return;
             }
-            // 每只平级（2026-11-27）：--pet <编号> [--mode desktop|claude] 是负责人叫出来的那几只（见 PetHub.cs）；
+            // 每只平级（2026-11-27）：--pet <编号> [--mode desktop|claude|terminal] 是负责人叫出来的那几只（见 PetHub.cs）；
             // 直接打开的那一只当负责人（见 ChooseIdentity）
             string firstMode = null;
             Mutex leader = null;
@@ -105,7 +107,7 @@ namespace Claudia
                 if (!Store.ValidPetId(id)) return;
                 Store.PetId = id;
                 var modeArg = Array.IndexOf(args, "--mode");
-                if (modeArg >= 0 && modeArg + 1 < args.Length && (args[modeArg + 1] == "desktop" || args[modeArg + 1] == "claude")) firstMode = args[modeArg + 1];
+                if (modeArg >= 0 && modeArg + 1 < args.Length && Array.IndexOf(Store.PetModes, args[modeArg + 1]) >= 0) firstMode = args[modeArg + 1];
                 var joinArg = Array.IndexOf(args, "--join");
                 if (joinArg >= 0 && joinArg + 1 < args.Length) Store.JoinToken = args[joinArg + 1];
             }
@@ -143,7 +145,7 @@ namespace Claudia
                 catch { version = null; }
                 if (string.IsNullOrEmpty(version))
                 {
-                    if (MessageBox.Show(Store.AppName + " 需要系统组件「Microsoft Edge WebView2 运行时」（Windows 11 自带）。\n\n要现在打开微软官网下载吗？",
+                    if (MessageBox.Show(Loc.T("dialog.webview2Missing", ("app", Store.AppName)),
                         Store.AppName, MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
                         Process.Start(new ProcessStartInfo(WebView2Download) { UseShellExecute = true });
                     return;
@@ -152,6 +154,7 @@ namespace Claudia
                 var freshInstall = isLeader && !File.Exists(Path.Combine(Store.Data, "settings.json"));
                 Store.LoadSettings();
                 Store.LoadApp();   // 所有桌宠共用的设置；第一次从原来第一只的设置里搬过来
+                Loc.Reload();      // 界面语言在这里面（language）
                 if (firstMode != null && !Store.Settings.ContainsKey("mode")) { Store.Settings["mode"] = firstMode; Store.SaveSettings(); }
                 if (isLeader && !Store.HasRunMode) ChooseRunMode(freshInstall, Array.IndexOf(args, Ensure.ByClaudeArg) >= 0);
 
@@ -168,7 +171,7 @@ namespace Claudia
                     catch (Exception e)
                     {
                         Store.Log("启动失败: " + e);
-                        MessageBox.Show(Store.AppName + " 启动失败：\n" + e.Message, Store.AppName);
+                        MessageBox.Show(Loc.T("dialog.startFailed", ("app", Store.AppName), ("error", e.Message)), Store.AppName);
                         app.Shutdown();
                     }
                 };

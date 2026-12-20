@@ -29,13 +29,13 @@ namespace Claudia
         /// <summary>返回这次的结果（写进日志，排查「为什么没出来」用）</summary>
         public static string Run()
         {
-            if (PetRunning()) return "已经在跑";
+            if (PetRunning()) return Loc.T("cli.ensure.running");
             var quit = Pet.UserQuitFlag;
             if (File.Exists(quit))
             {
                 var quitAt = File.GetLastWriteTimeUtc(quit);
                 var claudeAt = ClaudeStartedAt();
-                if (claudeAt == null || claudeAt <= quitAt) return "不打开：你从菜单退出过，这个 Claude 是在那之前就开着的";
+                if (claudeAt == null || claudeAt <= quitAt) return Loc.T("cli.ensure.skippedAfterQuit");
             }
             return Launch(Process.GetCurrentProcess().MainModule.FileName, ByClaudeArg);
         }
@@ -78,10 +78,10 @@ namespace Claudia
                 if (CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, dir, ref si, out var pi))
                 {
                     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-                    return (flags & CREATE_BREAKAWAY_FROM_JOB) != 0 ? $"已打开（独立进程 {pi.dwProcessId}）" : $"已打开（进程 {pi.dwProcessId}，没能脱离 Claude 的进程组）";
+                    return Loc.T((flags & CREATE_BREAKAWAY_FROM_JOB) != 0 ? "cli.ensure.launched" : "cli.ensure.launchedAttached", ("pid", pi.dwProcessId));
                 }
             }
-            return "打开失败：错误 " + Marshal.GetLastWin32Error();
+            return Loc.T("cli.ensure.failed", ("code", Marshal.GetLastWin32Error()));
         }
     }
 }
