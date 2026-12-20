@@ -217,6 +217,14 @@ function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
   m.asked = undefined
   return setState($, state, viewOf(m))
 }
+// 举手：已经在 asking 就不重复演、不重复发通知；这里写的那次把举手之前的动作存进 m.asked，供 session.state 变忙 / 变闲时恢复
+async function askNow($: EngineInterface, m: Mirror): Promise<void> {
+  if (m.last.pose === 'asking') return
+  const before = { ...m.last }
+  await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
+  m.asked = before
+  await notify($, 'waiting')
+}
 // 动作没变、只有焦点或子代理变了：把这个会话的文件刷新一遍（ts 刷成现在，桌宠 600 秒的过期筛选才不会丢掉有焦点的会话）
 function touch($: EngineInterface, m: Mirror): Promise<void> {
   return setState($, { ...m.last, tool: '', ts: now() }, viewOf(m), true)
@@ -317,8 +325,7 @@ export const register: Register = on => {
   on('classic.Notification', async ($, e, next) => {
     const kind = String(e.notification_type ?? '').toLowerCase()
     if (kind === 'permission_prompt' || kind === 'elicitation_dialog') {
-      await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
-      await notify($, 'waiting')
+      await askNow($, m)
     }
     return next(e)
   })
@@ -329,12 +336,7 @@ export const register: Register = on => {
   // 变闲了：只有主对话不在干活才恢复，主对话这一轮还没完的话由 turn.complete 收尾
   on('session.state', async ($, e, next) => {
     if (e.status === 'waiting') {
-      if (ASKING_WAITS.has(e.waitingFor ?? '') && m.last.pose !== 'asking') {
-        const before = { ...m.last }
-        await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
-        m.asked = before
-        await notify($, 'waiting')
-      }
+      if (ASKING_WAITS.has(e.waitingFor ?? '')) await askNow($, m)
     } else if (m.asked && (e.status === 'busy' || !m.mainBusy)) {
       const back = m.mainBusy ? m.asked : { pose: liveSubagents(m) > 0 ? 'delegating' : 'idle', event: 'Stop', tool: '' }
       await put($, m, { ...back, ts: now() })

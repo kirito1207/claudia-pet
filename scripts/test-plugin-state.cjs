@@ -255,6 +255,20 @@ Date.now = () => clock;
   await state('waiting', 'permission prompt'); assert.equal(main().pose, 'asking');
   await state('idle'); assert.equal(main().pose, 'asking', 'idle changed the pose while the main turn was busy');
   await state('busy'); assert.equal(main().pose, 'thinking');
+  // classic.Notification first, then session.state waiting: one notice, and busy still restores the earlier pose
+  const noticesClassic = waitingNotices();
+  finish = pending('Bash'); await flush();
+  await send('classic.Notification', { notification_type: 'permission_prompt' }); assert.equal(main().pose, 'asking');
+  await send('classic.Notification', { notification_type: 'permission_prompt' });
+  await state('waiting', 'permission prompt');
+  assert.equal(waitingNotices(), noticesClassic + 1, 'classic.Notification and session.state raised more than one notice');
+  await state('busy'); assert.equal(main().pose, 'running', 'busy did not restore after a classic.Notification asking');
+  await finish(); assert.equal(main().pose, 'thinking');
+  // session.state first, then classic.Notification: still one notice
+  const noticesReverse = waitingNotices();
+  await state('waiting', 'permission prompt'); await send('classic.Notification', { notification_type: 'permission_prompt' });
+  assert.equal(waitingNotices(), noticesReverse + 1, 'classic.Notification after session.state raised a second notice');
+  await state('busy'); assert.equal(main().pose, 'thinking');
   // a waiting reason that is not a question for the person changes nothing
   await state('waiting', 'goal proposal'); assert.equal(main().pose, 'thinking');
   await state('busy');
