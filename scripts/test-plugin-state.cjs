@@ -1,5 +1,6 @@
 // Loads plugin/hooks/register.ts (or the file given as argv[2]) with a fake engine `$` and checks the poses it writes:
-// a subagent whose tool runs past 120 s still counts as working, and the engine's agent list decides when there is one.
+// a subagent whose tool runs past 120 s still counts as working, and the engine's agent list decides when there is one;
+// a session waiting on the person raises her hand with one notice, and she goes back to what she was doing.
 // Harness taken from sov1n14's test of the same name in PR #12.
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -81,6 +82,45 @@ Date.now = () => clock;
   }
   delete $.agent;
 
+  // ---- session.state: raise her hand once while it waits on the person, then go back ----
+  const notices = () => { try { return read('claude-notify-session-a.json').events.filter(n => n.kind === 'waiting').length; } catch { return 0; } };
+  const state = async (status, waitingFor) => assert.deepEqual(
+    await send('session.state', { status, ...(waitingFor ? { waitingFor } : {}) }, async e => ({ status: e.status })), { status }, 'session.state was not passed on');
+  await send('session.start', {}); await send('prompt.submit', {});
+  let seen = notices(), finish = await pending('Bash');
+  assert.equal(main().pose, 'running');
+  await state('waiting', 'permission prompt');
+  assert.equal(main().pose, 'asking'); assert.equal(read('claude-session-session-a.json').pose, 'asking');
+  await state('waiting', 'permission prompt'); await send('classic.Notification', { notification_type: 'permission_prompt' });
+  assert.equal(notices(), seen + 1, 'one prompt raised more than one notice');
+  await state('idle'); assert.equal(main().pose, 'asking', 'idle ended the pose in the middle of a turn');
+  await state('busy');
+  assert.deepEqual([main().pose, main().event, main().tool], ['running', 'PreToolUse', 'Bash'], 'did not go back to the tool after the answer');
+  await finish(); assert.equal(main().pose, 'thinking');
+  // classic.Notification first: still one notice, and busy still goes back
+  seen = notices(); finish = await pending('Bash');
+  await send('classic.Notification', { notification_type: 'permission_prompt' }); await state('waiting', 'permission prompt');
+  assert.equal(notices(), seen + 1); await state('busy'); assert.equal(main().pose, 'running');
+  await finish();
+  // busy arrives before the asking write has finished
+  finish = await pending('Bash');
+  await Promise.all([handlers['session.state']($, { status: 'waiting', waitingFor: 'permission prompt' }, async e => e), handlers['session.state']($, { status: 'busy' }, async e => e)]);
+  await flush(); assert.equal(main().pose, 'running', 'left asking'); await finish();
+  // AskUserQuestion raises its own: no second notice, and busy leaves it alone until it returns
+  seen = notices(); finish = await pending('AskUserQuestion'); await state('waiting', 'input needed');
+  assert.equal(notices(), seen + 1); await state('busy'); assert.equal(main().pose, 'asking');
+  await finish(); assert.equal(main().pose, 'thinking');
+  // not questions for the person
+  seen = notices();
+  for (const reason of ['goal proposal', 'worker request', 'dialog open']) { await state('waiting', reason); assert.equal(main().pose, 'thinking', reason); }
+  assert.equal(notices(), seen);
+  // only a subagent works: back to delegating; nothing works: back to idle
+  await send('turn.complete', { reason: 'answer' }); await send('tool.call', { tool: 'Grep', agentId: 'sub' });
+  await state('waiting', 'sandbox request'); assert.equal(main().pose, 'asking');
+  await state('busy'); assert.equal(main().pose, 'delegating');
+  await send('turn.complete', { agentId: 'sub' });
+  await state('waiting', 'input needed'); await state('idle'); assert.equal(main().pose, 'idle');
+
   Date.now = realNow;
-  console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent');
+  console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent; a waiting session raises her hand once and goes back after the answer');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });
