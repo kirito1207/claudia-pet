@@ -425,7 +425,7 @@ namespace Claudia
         // 窗口比人物大（头顶留着气泡，左右给动作留空：子代理小角色会站到人物两边，窗口宽 582）。
         // 碰边、走到边、夹回看得见的地方都按人物本体算，不按窗口边，不然人离屏幕边还空着一截就被弹回来（同 Linux 版 body_margins）。
         // 本体 = 网页报来的能点到的区域里最大的那块；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去。
-        // b = 脚底到窗口底边的空位：窗口底下留给名牌、额度的那块，名牌和额度都不显示时网页报 feetGap，脚就能贴到底边；任一个显示时是 0
+        // b = 脚底到窗口底边的空位：窗口底下留给名牌、额度的那块，网页报 feetGap = 这块里没被文字占用的那段：名牌和额度都不显示时脚就能贴到底边，显示时只留文字实际占的高度
         (int l, int t, int r, int b)? motionMargins;
         double feetGap;   // 网页报来的脚底到画布底边多远（画布像素），随 hitRects 一起来（见 AcceptHitReport）
         // 网页还没报过能点到的区域（刚启动、刚换页）时本体范围未知：返回 null；碰边的地方按 (0, 0, 0) 算，要保存的位置、读回来的位置不能按这个夹
@@ -447,7 +447,7 @@ namespace Claudia
                     Math.Max(0, (int)Math.Round(Host.Width - (best[0] + best[2]) * z)), Math.Max(0, (int)Math.Round(feetGap * z)));
         }
         (int l, int t, int r, int b) BodyMargins() => KnownBodyMargins() ?? (0, 0, 0, 0);
-        /// <summary>把窗口左上角夹进 a：人物本体不出 a 的左、上、右边；脚底最低到 a 的底边（名牌或额度显示时 b = 0，窗口底边就是 a 的底边，文字才看得见）</summary>
+        /// <summary>把窗口左上角夹进 a：人物本体不出 a 的左、上、右边；脚底最低到 a 的底边（名牌或额度显示时 b 只扣掉文字下面的空位，文字底边最低到 a 的底边，文字才看得见）</summary>
         void ClampToArea(Native.RECT a, int w, int h, ref int x, ref int y)
         {
             var (ml, mt, mr, mb) = BodyMargins();
