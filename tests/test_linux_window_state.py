@@ -38,6 +38,24 @@ class TargetViewTests(unittest.TestCase):
         self.assertIsNone(window_state.visible_rect({"found": True, "visible": True, "rect": [1, 2, "x", 4]}))
         self.assertIsNone(window_state.visible_rect({"found": True, "visible": True}))
 
+    def test_vscode_setting_decides_whether_the_last_vscode_counts_as_the_terminal(self):
+        state = dict(view(), terminal=dict(view(rect=(500, 40, 800, 600)), isCode=True), terminalNoCode=view(rect=(10, 10, 300, 200)))
+        rect = lambda mode: window_state.visible_rect(window_state.target_view(state, True, mode))
+        self.assertEqual(rect("window"), (500, 40, 1300, 640))   # whole window: VS Code is the terminal
+        self.assertEqual(rect("off"), (10, 10, 310, 210))   # not a terminal: the last other terminal
+        self.assertEqual(rect("panel"), (10, 10, 310, 210))   # Linux cannot measure the panel: same as off
+        self.assertEqual(rect("garbage"), (10, 10, 310, 210))
+        self.assertEqual(window_state.visible_rect(window_state.target_view(state, True)), (10, 10, 310, 210), "the default is panel")
+        self.assertEqual(window_state.visible_rect(window_state.target_view(state, False, "off")), (100, 50, 1000, 750), "Claude mode ignores the setting")
+        state["terminalNoCode"] = {"found": False}
+        self.assertIsNone(rect("off"), "no other terminal was ever focused: hidden")
+        state.pop("terminalNoCode")
+        self.assertIsNone(window_state.target_view(state, True, "off"))
+        # another terminal, or an old extension that does not report isCode, is used as before under every setting
+        state["terminal"] = view(rect=(500, 40, 800, 600))
+        for mode in ("panel", "window", "off"):
+            self.assertEqual(rect(mode), (500, 40, 1300, 640))
+
     def test_covers_hide_only_when_they_touch_the_body(self):
         v = view(covers=[[0, 0, 50, 50], [400, 400, 100, 100]])
         self.assertFalse(window_state.overlaps_any(v, (60, 60, 200, 200)))
@@ -45,6 +63,20 @@ class TargetViewTests(unittest.TestCase):
         self.assertFalse(window_state.overlaps_any(v, (50, 50, 60, 60)))   # edges only
         self.assertFalse(window_state.overlaps_any(None, (0, 0, 10, 10)))
         self.assertFalse(window_state.overlaps_any({"covers": [["a"]]}, (0, 0, 10, 10)))
+
+
+class VsCodeSettingTests(unittest.TestCase):
+    def test_shared_setting_accepts_the_three_values_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(store, "APP_FILE", Path(tmp) / "app.json"), patch.object(store, "app", {}):
+                for value in ("panel", "window", "off"):
+                    self.assertEqual(store.set_app("vscodeFollow", value), (True, ""))
+                    self.assertEqual(store.app["vscodeFollow"], value)
+                    self.assertEqual(store.read_json(store.APP_FILE)["vscodeFollow"], value)
+                for bad in ("", "Panel", "all", "true", "None"):
+                    self.assertFalse(store.set_app("vscodeFollow", bad)[0])
+                    self.assertEqual(store.app["vscodeFollow"], "off")
+        self.assertEqual(store.VSCODE_FOLLOWS, ("panel", "window", "off"))
 
 
 class ModeTests(unittest.TestCase):

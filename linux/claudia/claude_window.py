@@ -2,8 +2,8 @@
 
 Wayland 下桌宠自己看不到 Claude 的窗口：扩展在会话总线上提供 io.github.kirito1207.ClaudiaPet，
 GetState() 给当前状态，StateChanged(s) 在 Claude 窗口挪动、改大小、最小化、换工作区、被别的窗口盖住时广播。
-状态是 JSON：{protocol, found, rect: [x, y, w, h], minimized, onWorkspace, visible, fullscreen, focused, scale, covers: [[x, y, w, h], …], terminal}
-terminal 是最后点过的终端机窗口（待在终端机窗口里时桌宠跟它）：没有就是 {found: false}，有就是 {found: true} 加上同样的 rect … covers 字段。读法见 window_state.py。
+状态是 JSON：{protocol, found, rect: [x, y, w, h], minimized, onWorkspace, visible, fullscreen, focused, scale, covers: [[x, y, w, h], …], terminal, terminalNoCode}
+terminal 是最后点过的终端机窗口（待在终端机窗口里时桌宠跟它）：没有就是 {found: false}，有就是 {found: true, isCode} 加上同样的 rect … covers 字段（isCode：它是 VS Code）；terminalNoCode 是最后点过的、不是 VS Code 的终端机窗口，字段同 terminal，设置里「VS Code」不算终端机时桌宠跟它。读法见 window_state.py。
 扩展没装、没启用、GNOME 版本不认它时，available 是 False，桌宠就待在桌面上。
 """
 import json
