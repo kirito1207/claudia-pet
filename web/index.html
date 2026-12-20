@@ -24,7 +24,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-
   font-size: calc(13px * var(--k)); line-height: 1.35; text-align: center; overflow-wrap: anywhere; box-shadow: 0 2px 6px rgba(0,0,0,.12);
   transition: opacity .3s, transform .3s; }
 #bubble.hide { opacity: 0; transform: translateY(4px); }
-#stage { position: relative; width: 250px; height: 241px; transition: transform .32s ease, opacity .32s ease; }
+#stage { position: relative; isolation: isolate; width: 250px; height: 241px; transition: transform .32s ease, opacity .32s ease; }
 #stage.swap { transform: scale(.9) translateY(4%); opacity: 0; }
 #aura { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; margin: -120px 0 0 -120px;
   border-radius: 50%; opacity: var(--aura-o);
@@ -80,6 +80,7 @@ html.frozen *, html.frozen *::before, html.frozen *::after { animation-play-stat
 #minis { position: absolute; inset: 0; pointer-events: none; }
 .mini { position: absolute; opacity: 0; transition: opacity .4s ease, left .35s ease; }
 .mini.on { opacity: 1; }
+.mini.behind { z-index: -1; }   /* 换到另一侧的这一滑从主角身后过（#stage 的 isolation 让 -1 落在舞台里：在光晕、影子、主角之下，不掉到窗口背后） */
 .mini video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: 0; transition: opacity .18s ease; }
 .mini video.on { opacity: 1; }
 #minimore, #cardmore { padding: 1px 7px; border-radius: 9px; background: rgba(255,255,255,.9); color: #4a2418;
