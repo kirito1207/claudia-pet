@@ -163,7 +163,7 @@ namespace Claudia
                         if (!(Store.Json.DeserializeObject(a.WebMessageAsJson) is Dictionary<string, object> m)) return;
                         if (m.TryGetValue("hitRects", out var rects) && rects is object[] regions)
                         {
-                            if (core == web?.CoreWebView2) { hitRects = regions; UpdateHitRects(); }
+                            if (core == web?.CoreWebView2) AcceptHitReport(regions, m);
                             return;
                         }
                         if (core == web?.CoreWebView2 && HandlePointer(m)) return;   // 按下 / 拖动 / 单击 / 右键（见 Pet.Mouse.cs）

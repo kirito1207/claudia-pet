@@ -28,7 +28,7 @@ namespace Claudia
             StopWalk(null);
             if (dragging || flying || concealed || sessionLocked || hwnd == IntPtr.Zero || !AreaRect(out var c)) { Js("walkEnded('blocked')"); return; }
             Native.GetWindowRect(hwnd, out var r);
-            var (ml, _, mr) = BodyMargins();   // 走到人物本体碰到边为止（见 Pet.Follow.cs）
+            var (ml, _, mr, _) = BodyMargins();   // 走到人物本体碰到边为止（见 Pet.Follow.cs）
             var room = dir < 0 ? r.Left - (c.Left - ml) : (c.Right + mr) - r.Right;
             if (room < WalkMinRoom) { Js("walkEnded('blocked')"); return; }
             walking = true; walkDir = (int)dir; walkSpeed = speed; walkX = r.Left;
@@ -55,7 +55,7 @@ namespace Claudia
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
             walkX += walkDir * walkSpeed * dt;
             var edge = false;
-            var (ml, _, mr) = BodyMargins();
+            var (ml, _, mr, _) = BodyMargins();
             if (walkX <= c.Left - ml) { walkX = c.Left - ml; edge = true; }
             if (walkX >= c.Right - w + mr) { walkX = c.Right - w + mr; edge = true; }
             var x = (int)Math.Round(walkX);

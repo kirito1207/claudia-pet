@@ -102,11 +102,11 @@ namespace Claudia
         Dictionary<string, object> MotionGeometry()
         {
             if (!AreaRect(out var c) || !Native.GetWindowRect(hwnd, out var r)) return null;
-            var (ml, mt, mr) = BodyMargins();   // 按人物本体碰边（见 Pet.Follow.cs）
+            var (ml, mt, mr, mb) = BodyMargins();   // 按人物本体碰边（见 Pet.Follow.cs）
             return new Dictionary<string, object> {
                 ["minX"] = c.Left - ml, ["minY"] = c.Top - mt,
                 ["maxX"] = Math.Max(c.Left - ml, c.Right - (r.Right-r.Left) + mr),
-                ["maxY"] = Math.Max(c.Top - mt, c.Bottom - (r.Bottom-r.Top)),
+                ["maxY"] = Math.Max(c.Top - mt, c.Bottom - (r.Bottom-r.Top) + mb),
             };
         }
         Dictionary<string, object> MotionPacket() => new Dictionary<string, object> {

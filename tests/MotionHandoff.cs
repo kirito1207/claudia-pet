@@ -120,6 +120,70 @@ namespace Claudia
             off.Host.Dispose();
             Console.WriteLine("PASS: desk position survives startup before the body is reported, and an off-screen one is pulled back by the body");
         }
+        // With the nameplate and the quota both hidden the page reports feetGap (feet to canvas bottom), and the feet may go down to the area's bottom edge:
+        // ClampToArea, the drag/throw floor (MotionGeometry maxY) and the default desk spot use it. With either shown the page reports 0 and the window bottom is the floor.
+        public static void TestFeetOnBottom()
+        {
+            if (!FollowNative.WorkAreaAt(0, 0, out var area, primary: true)) throw new Exception("No primary work area");
+            const int windowWidth = 931, windowHeight = 611, gap = 96;   // 582 x 382 canvas at size 1.6; 96 canvas px from the feet to the canvas bottom
+            var mb = (int)Math.Round(gap * (double)windowWidth / 582);
+            var hits = new object[] { new object[] { 207, 15, 169, 300 } };
+            var oldSettings = Store.Settings;
+            try
+            {
+                Store.Settings = new Dictionary<string, object>();
+                Pet Create()
+                {
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.desktopMode = true;
+                    pet.ready = true;
+                    return pet;
+                }
+                void Report(Pet pet, object feet)
+                {
+                    var m = new Dictionary<string, object> { ["hitRects"] = hits };
+                    if (feet != null) m["feetGap"] = feet;
+                    pet.AcceptHitReport(hits, m);
+                }
+                int FloorY(Pet pet) { var x = area.Left; var y = area.Bottom + 5000; pet.ClampToArea(area, windowWidth, windowHeight, ref x, ref y); return y; }
+                int MaxY(Pet pet) { pet.AreaRect(out var c); return Convert.ToInt32(((Dictionary<string, object>)pet.MotionGeometry())["maxY"]) - (c.Bottom - windowHeight); }
+                int Top(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+
+                var hidden = Create();
+                Report(hidden, gap);
+                Check(hidden.BodyMargins().b == mb, "feetGap was not converted to window pixels: " + hidden.BodyMargins().b + " not " + mb);
+                Check(FloorY(hidden) == area.Bottom - windowHeight + mb, "ClampToArea did not let the feet reach the bottom with the text hidden");
+                Check(MaxY(hidden) == mb, "The drag and throw floor did not let the feet reach the bottom with the text hidden");
+                hidden.PlaceOnDesktop();
+                Check(Top(hidden) == area.Bottom - windowHeight + mb, "The default desk spot did not put the feet on the work area bottom with the text hidden");
+
+                var shown = Create();
+                Report(shown, 0);
+                Check(shown.BodyMargins().b == 0 && FloorY(shown) == area.Bottom - windowHeight && MaxY(shown) == 0, "Text shown: the window bottom was not the floor");
+                shown.PlaceOnDesktop();
+                Check(Top(shown) == area.Bottom - windowHeight, "Text shown: the default desk spot moved off the window bottom");
+                var plain = Create();
+                Report(plain, null);
+                Check(plain.BodyMargins().b == 0 && FloorY(plain) == area.Bottom - windowHeight, "A report without feetGap was not read as 0");
+                var odd = Create();
+                Report(odd, "x"); Check(odd.BodyMargins().b == 0, "A malformed feetGap was not read as 0");
+                Report(odd, -5); Check(odd.BodyMargins().b == 0, "A negative feetGap was not read as 0");
+
+                // the setting changes while the pet stands on the floor: the pet is pulled up to the new floor, and stays put when the floor drops
+                hidden.DesktopPlace();
+                Check(Top(hidden) == area.Bottom - windowHeight + mb, "Periodic clamp moved a pet that stands on the floor");
+                Report(hidden, 0);
+                hidden.DesktopPlace();
+                Check(Top(hidden) == area.Bottom - windowHeight, "Showing the text did not pull the feet back above the window bottom");
+                Report(hidden, gap);
+                hidden.DesktopPlace();
+                Check(Top(hidden) == area.Bottom - windowHeight, "Hiding the text moved the pet by itself");
+                hidden.Host.Dispose(); shown.Host.Dispose(); plain.Host.Dispose(); odd.Host.Dispose();
+            }
+            finally { Store.Settings = oldSettings; }
+            Console.WriteLine("PASS: feet reach the area bottom (clamp, drag/throw floor, default desk spot) only while the page reports no nameplate and no quota text; the window bottom is the floor otherwise");
+        }
         sealed class FakeClaude : System.Windows.Forms.Form
         {
             protected override bool ShowWithoutActivation => true;
@@ -1385,7 +1449,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
