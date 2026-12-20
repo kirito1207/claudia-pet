@@ -134,13 +134,16 @@ export function quotaOf(limits: Limit[]) {
 // 空额度：网页按它不显示额度、不算紧张、不换钱袋档位
 export const NO_QUOTA = { low: false, bars: [] as never[] }
 
+// 引擎报「会话在等你」时哪几种算她该举手：目标提议、worker 请求不算
+const ASKING_WAITS = new Set(['permission prompt', 'input needed', 'dialog open', 'sandbox request'])
 const BIG_JOB_TOOLS = 8   // 一轮里用了这么多次工具，完成时「得意」一下
 
 // 这个会话的状态文件里除了动作以外的部分。校验器要求 $ 只传给文件顶层声明的函数，所以这些操作都放在顶层，状态放进 Mirror 传进来
 type Mirror = {
   focus: Focus
   subagents: Map<string, Omit<SubagentEntry, 'id'>>   // agentId → 最后一次动静；最久没动静的排最前
-  last: { pose: string; event: string }                    // 这个会话最近一次写的动作，只改焦点 / 子代理时沿用
+  last: { pose: string; event: string; tool: string }      // 这个会话最近一次写的动作，只改焦点 / 子代理时沿用
+  asked?: { pose: string; event: string; tool: string }    // session.state 报「在等你」时写了 asking，这里存它之前的动作；写了别的动作就清掉
   mainBusy: boolean                                        // 主对话这一轮还在干活：子代理全结束时只有它闲着才回待机
   listed: Set<string>                                      // 名单里出现过的 agentId：只有这些才会因为名单里没有而撤掉（工作流的子代理、引擎自己的分叉不在名单里）
   busy: Map<string, number>                                // agentId → 还没返回的工具调用数；取不到引擎状态时，有工具在跑的不按「没动静」撤
@@ -148,7 +151,7 @@ type Mirror = {
 }
 const SUBAGENT_IDLE_S = 120, DONE_SHOWN_S = 5, MAX_SUBAGENTS = 20, SUBAGENT_POLL_MS = 2000
 const now = () => Date.now() / 1000
-const newMirror = (): Mirror => ({ focus: { state: 'unknown', ts: now() }, mainBusy: false, subagents: new Map(), listed: new Set(), busy: new Map(), last: { pose: 'idle', event: 'SessionStart' } })
+const newMirror = (): Mirror => ({ focus: { state: 'unknown', ts: now() }, mainBusy: false, subagents: new Map(), listed: new Set(), busy: new Map(), last: { pose: 'idle', event: 'SessionStart', tool: '' } })
 function prune(m: Mirror): void {
   const t = now()
   for (const [id, s] of m.subagents) if (s.done ? t - s.ts >= DONE_SHOWN_S : t - s.ts > SUBAGENT_IDLE_S && !m.busy.get(id)) m.subagents.delete(id)
@@ -210,7 +213,8 @@ function ensureReaper($: EngineInterface, m: Mirror): void {
   } catch {}
 }
 function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
-  m.last = { pose: state.pose, event: state.event }
+  m.last = { pose: state.pose, event: state.event, tool: state.tool }
+  m.asked = undefined
   return setState($, state, viewOf(m))
 }
 // 动作没变、只有焦点或子代理变了：把这个会话的文件刷新一遍（ts 刷成现在，桌宠 600 秒的过期筛选才不会丢掉有焦点的会话）
@@ -315,6 +319,25 @@ export const register: Register = on => {
     if (kind === 'permission_prompt' || kind === 'elicitation_dialog') {
       await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
       await notify($, 'waiting')
+    }
+    return next(e)
+  })
+
+  // 引擎自己记的会话状态：在等你（权限确认、选项、对话框、沙箱请求）就举手，不再等 classic.Notification（内置安全外挂会跳过 classic 事件，实测权限确认弹出时她还演着「执行」）。
+  // 只观察不拦：已经在 asking（AskUserQuestion 那条路、classic.Notification）就不重复演、不重复发通知。
+  // 恢复：只恢复这里写的那次 asking（m.asked 还在）。再忙起来：主对话在干活就回到举手之前的动作，不然回待机 / 派活；
+  // 变闲了：只有主对话不在干活才恢复，主对话这一轮还没完的话由 turn.complete 收尾
+  on('session.state', async ($, e, next) => {
+    if (e.status === 'waiting') {
+      if (ASKING_WAITS.has(e.waitingFor ?? '') && m.last.pose !== 'asking') {
+        const before = { ...m.last }
+        await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
+        m.asked = before
+        await notify($, 'waiting')
+      }
+    } else if (m.asked && (e.status === 'busy' || !m.mainBusy)) {
+      const back = m.mainBusy ? m.asked : { pose: liveSubagents(m) > 0 ? 'delegating' : 'idle', event: 'Stop', tool: '' }
+      await put($, m, { ...back, ts: now() })
     }
     return next(e)
   })

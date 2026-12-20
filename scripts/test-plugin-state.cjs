@@ -3,7 +3,8 @@
 // that the engine's agent list ($.agent.list) decides whether a subagent entry is alive, done or gone, and that without a usable list
 // an entry with a tool call in flight stays while an idle one leaves after 120 s,
 // that a subagent step or focus change during a busy main turn reaches next(e) without waiting for a write, that queued writes land in call order,
-// and that the cleanup timer only runs while subagent entries exist and stops at session.end.
+// and that the cleanup timer only runs while subagent entries exist and stops at session.end,
+// and that session.state waiting raises the asking pose with one waiting notice and busy / idle bring the earlier pose back.
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -231,8 +232,52 @@ Date.now = () => clock;
   await withoutList('list() throws');
   delete $.agent;
   await withoutList('no $.agent');
+
+  // session.state: the engine's waiting status raises the asking pose (once, one waiting notice), busy puts the earlier pose back
+  const waitingNotices = () => { try { return JSON.parse(files.get(prefix + 'claude-notify-session-a.json')).events.filter(n => n.kind === 'waiting').length; } catch { return 0; } };
+  const state = async (status, waitingFor) => { const r = await send('session.state', { status, ...(waitingFor ? { waitingFor } : {}) }, async e => ({ status: e.status })); assert.deepEqual(r, { status }, 'session.state did not pass through to next(e)'); };
+  const pending = (tool, agentId) => { let release; const gate = new Promise(r => { release = r; }); const done = handlers['tool.call']($, { tool, agentId }, async e => { await gate; return { ...e, isError: false }; }); return async () => { release(); await done; await flush(); }; };
+  await send('session.start', {});
+  await send('prompt.submit', {});
+  const noticesBefore = waitingNotices();
+  let finish = pending('Bash'); await flush();
+  assert.equal(main().pose, 'running');
+  await state('waiting', 'permission prompt');
+  assert.equal(main().pose, 'asking'); assert.equal(session().pose, 'asking'); assert.equal(main().event, 'Notification');
+  assert.equal(waitingNotices(), noticesBefore + 1, 'waiting did not raise exactly one waiting notice');
+  await state('waiting', 'permission prompt');
+  assert.equal(waitingNotices(), noticesBefore + 1, 'a repeated waiting state raised a second notice');
+  await state('busy');
+  assert.equal(main().pose, 'running'); assert.equal(main().event, 'PreToolUse'); assert.equal(main().tool, 'Bash');
+  await finish();
+  assert.equal(main().pose, 'thinking', 'tool return did not go back to thinking');
+  // idle while the main turn is still running leaves the pose to turn.complete
+  await state('waiting', 'permission prompt'); assert.equal(main().pose, 'asking');
+  await state('idle'); assert.equal(main().pose, 'asking', 'idle changed the pose while the main turn was busy');
+  await state('busy'); assert.equal(main().pose, 'thinking');
+  // a waiting reason that is not a question for the person changes nothing
+  await state('waiting', 'goal proposal'); assert.equal(main().pose, 'thinking');
+  await state('busy');
+  // AskUserQuestion already asked: no second notice, and busy does not overwrite its pose
+  const noticesAsk = waitingNotices();
+  finish = pending('AskUserQuestion'); await flush();
+  assert.equal(main().pose, 'asking'); assert.equal(main().event, 'PreToolUse'); assert.equal(waitingNotices(), noticesAsk + 1);
+  await state('waiting', 'input needed');
+  assert.equal(waitingNotices(), noticesAsk + 1, 'AskUserQuestion and session.state both raised a notice');
+  assert.equal(main().event, 'PreToolUse', 'session.state replaced the AskUserQuestion record');
+  await state('busy'); assert.equal(main().pose, 'asking'); assert.equal(main().event, 'PreToolUse');
+  await finish(); assert.equal(main().pose, 'thinking');
+  // main idle (dialog opened between turns): idle brings back the resting pose, not the finished turn's celebration
+  await send('turn.complete', { reason: 'answer' }); assert.equal(main().pose, 'happy');
+  await state('waiting', 'dialog open'); assert.equal(main().pose, 'asking');
+  await state('idle'); assert.equal(main().pose, 'idle', 'asking stayed after the dialog closed on an idle session');
+  // asking raised while only a subagent works (main idle): busy goes back to delegating
+  await send('tool.call', { tool: 'Grep', agentId: 'ask-sub' });
+  assert.equal(main().pose, 'delegating');
+  await state('waiting', 'sandbox request'); assert.equal(main().pose, 'asking');
+  await state('busy'); assert.equal(main().pose, 'delegating', 'busy after asking did not return to delegating');
   await send('session.end', {});
 
   Date.now = realNow;
-  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries expire, the engine agent list decides alive / done / gone, without it in-flight entries stay and idle ones leave after 120 s, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist');
+  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries expire, the engine agent list decides alive / done / gone, without it in-flight entries stay and idle ones leave after 120 s, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist, session.state waiting raises asking once and busy restores the earlier pose');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });
