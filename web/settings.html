@@ -165,6 +165,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 <div class="card" data-tab="pets">
   <div class="item hidden" data-only="deskLayer"><div class="label"><span data-i18n="settings.pets.deskLayer"></span><small data-i18n="settings.pets.deskLayerNote"></small></div>
     <div class="ctl"><div class="seg" id="deskLayer"><button data-v="top" data-i18n="settings.pets.layerTop"></button><button data-v="yield" data-i18n="settings.pets.layerYield"></button><button data-v="normal" data-i18n="settings.pets.layerNormal"></button></div></div></div>
+  <div class="item hidden" data-only="vscodeFollow"><div class="label"><span data-i18n="settings.pets.vscode"></span><small data-i18n="settings.pets.vscodeNote"></small><small id="vscodeLinuxNote" class="hidden" data-i18n="settings.pets.vscodeLinuxNote"></small></div>
+    <div class="ctl"><div class="seg" id="vscodeFollow"><button data-v="panel" data-i18n="settings.pets.vscodePanel" data-i18n-title="settings.pets.vscodePanelHint"></button><button data-v="window" data-i18n="settings.pets.vscodeWindow" data-i18n-title="settings.pets.vscodeWindowHint"></button><button data-v="off" data-i18n="settings.pets.vscodeOff" data-i18n-title="settings.pets.vscodeOffHint"></button></div></div></div>
 </div>
 <div class="card" data-tab="pets">
   <div class="item"><div class="label"><span data-i18n="settings.pets.helpLabel"></span><small data-i18n="settings.pets.helpNote"></small></div></div>
@@ -224,6 +226,7 @@ const $ = id => document.getElementById(id)
 const t = I18n.t
 I18n.use(I18n.guess())   // 外壳的第一份状态到之前先按系统语言画一遍；状态里的 locale 随后接管
 let state = null
+const vscodeSeg = $('vscodeFollow')   // 「VS Code」所有桌宠共用，只在有一只待在终端机窗口里时才有用
 const deskLayerSeg = $('deskLayer')   // 「待在桌面上时」2026-11-27 起所有桌宠共用，单独一行放在名单外面
 function physicsLabel(el) {
   const n = +el.value
@@ -292,6 +295,9 @@ function setState(s) {
     b.classList.toggle('on', b.dataset.v === (s.deskLayer || 'yield'))
     b.classList.toggle('hidden', !!s.deskLayers && !s.deskLayers.includes(b.dataset.v))   // Linux 没有「不置顶」
   }
+  const anyInTerminal = (s.pets || []).some(p => p.mode === 'terminal')
+  for (const b of vscodeSeg.children) { b.classList.toggle('on', b.dataset.v === (s.vscodeFollow || 'panel')); b.disabled = !anyInTerminal }
+  $('vscodeLinuxNote').classList.toggle('hidden', s.platform !== 'linux')   // Linux 量不到终端面板的范围：「只要终端机」等同「不算」
   $('runNote').textContent = t(s.runMode === 'standalone' ? 'settings.claude.runNoteStandalone' : 'settings.claude.runNoteClaude')
   if (s.hotkeys) {
     $('hideHotkey').replaceChildren(...s.hotkeys.map(h => new Option(h.label, h.id, false, h.id === s.hideHotkey)))
@@ -412,6 +418,7 @@ for (const b of $('aura').children) b.onclick = () => post({ cmd: 'set', key: 'a
 for (const b of $('quotaStyle').children) b.onclick = () => post({ cmd: 'set', key: 'quotaStyle', value: b.dataset.v })
 for (const b of $('runMode').children) b.onclick = () => post({ cmd: 'set', key: 'runMode', value: b.dataset.v })
 for (const b of deskLayerSeg.children) b.onclick = () => post({ cmd: 'set', key: 'deskLayer', value: b.dataset.v })
+for (const b of vscodeSeg.children) b.onclick = () => post({ cmd: 'set', key: 'vscodeFollow', value: b.dataset.v })
 for (const b of document.querySelectorAll('[data-action]')) b.onclick = () => post({ cmd: 'action', name: b.dataset.action })
 // 锁链图标：锁着 = 两节扣在一起；解开 = 断开
 const LINK_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1a2.5 2.5 0 01-3.5-3.5l1-1"/></svg>'
