@@ -14,8 +14,8 @@ namespace Claudia
         // 位置按「离 Claude 窗口右下角多远」记：Claude 窗口挪动、改大小，她跟着走；拖到窗口外松手会被推回窗口里。
         // 找 Claude 主窗口时只认有标题的 Chrome_WidgetWin_1：Process.MainWindowHandle 有时会拿到 Claude 留下的空白阴影窗口（SysShadow）。
         // 「终端机窗口里」（mode = "terminal"）照同一套摆法，只是跟的窗口换成最后点过的终端机（常见终端机和 VS Code，见 FollowNative.TerminalExes）：
-        // 点哪个终端机就搬进哪个；终端机按「最近点过」排成一队（terminals，新的在前，窗口关了就从队里去掉）：
-        // 她待的那个看不见了（关了、最小化、在别的虚拟桌面、VS Code 的终端面板收起或切到别的标签），就退到队里下一个看得见的；队里一个看得见的都没有（或一个都没点过），才像 Claude 最小化时一样藏起来；
+        // 点哪个终端机就搬进哪个；终端机按「最近点过」排成一队（terminals，新的在前，窗口关了就从队里去掉）；启动时、切进终端机窗口里时队是空的（前台不是终端机），就按这一刻开着的终端机从上到下的窗口顺序排进去（SeedTerminals），她马上进最上面看得见的那个：
+        // 她待的那个看不见了（关了、最小化、在别的虚拟桌面、VS Code 的终端面板收起或切到别的标签），就退到队里下一个看得见的；队里一个看得见的都没有（或一个终端机都没开），才像 Claude 最小化时一样藏起来；
         // 更近点过的那个自己又看得见了（还原、面板重新打开）不会自己跳回去，要等你再点它（点的时候它就是前台）；
         // 「最近点过的终端机」在任何模式下都记（前台换了就看一眼），从别的模式切进来也是搬进真正最后点的那个；记着的窗口每次用之前先核对还是不是原来那个（见 DropStaleTerminal）；
         // 不看 Claude 在不在，Claude 没开也不退出。所有终端机共用一组离右下角的距离，单独记在 settings 的 followTerminal，和 follow 分开。
@@ -329,6 +329,20 @@ namespace Claudia
             if (next != null) SetCurrentTerminal(next);
         }
 
+        /// <summary>队是空的：把这一刻开着的终端机按窗口从上到下的顺序排进队里（最上面的在队头）；跟哪个由随后的 ResolveTerminal 挑：最上面看得见的那个，都看不见就藏起来（有一个看得见了自己会出来）。
+        /// 分类和点终端机时走同一条路（TerminalOf：VS Code 选「不算」时不收）。只在启动、切进终端机窗口里时枚举一次，不在每个 tick 里做</summary>
+        void SeedTerminals()
+        {
+            foreach (var h in FollowNative.TopLevelWindows())
+            {
+                var t = FollowNative.TerminalOf(h, out var isCode);
+                if (t == IntPtr.Zero || terminals.Exists(e => e.Hwnd == t)) continue;
+                var entry = new TermEntry { Hwnd = t, IsCode = isCode };
+                Native.GetWindowThreadProcessId(t, out entry.Pid);
+                terminals.Add(entry);
+            }
+        }
+
         /// <summary>前台换成了 front：它（的顶层窗口）是终端机就排到队头、成了现在跟的，给出 true；不是就给出 false，什么也不动。任何模式下都记，只有终端机窗口里才搬（FollowTerminal）</summary>
         bool RememberTerminal(IntPtr front)
         {
@@ -441,10 +455,11 @@ namespace Claudia
             y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h + mb)));
         }
 
-        /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）</summary>
+        /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）；
+        /// 终端机窗口里前台不是终端机、队又是空的（刚启动、设置窗口在前台），就按开着的终端机排队（SeedTerminals），不然要等你点一下终端机她才出来</summary>
         void PlaceHome()
         {
-            RememberTerminal(FollowNative.ForegroundWindow());
+            if (!RememberTerminal(FollowNative.ForegroundWindow()) && terminalMode && terminals.Count == 0) SeedTerminals();
             if (desktopMode) PlaceOnDesktop(); else PlaceInTarget();
         }
 
@@ -581,6 +596,13 @@ namespace Claudia
             };
             /// <summary>此刻的前台窗口（测试里换成假的：测试窗口不一定拿得到前台）</summary>
             public static Func<IntPtr> ForegroundWindow = FullscreenNative.GetForegroundWindow;
+            /// <summary>屏幕上的顶层窗口，从最上面的往下（EnumWindows 的顺序）。只枚举，不分类：分类要开进程，在回调外做</summary>
+            public static List<IntPtr> TopLevelWindows()
+            {
+                var list = new List<IntPtr>();
+                Native.EnumWindows((h, _) => { list.Add(h); return true; }, IntPtr.Zero);
+                return list;
+            }
             /// <summary>窗口所属进程的可执行文件名（测试里换成假的）</summary>
             public static Func<IntPtr, string> ExeOfWindow = h =>
             {
