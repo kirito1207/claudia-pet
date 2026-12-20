@@ -200,11 +200,11 @@ export default class ClaudiaPetExtension extends Extension {
     }
 
     // 启用时队是空的：按层叠顺序把现在开着的终端机排进去（最上面的在队头），不然桌宠要等你点一下终端机才出来。
-    // 最小化的、在别的工作区的不排（和 Windows 版一样，她只去看得见的那个）；只在启用时做一次，之后照旧只按前台排
+    // 最小化的也排（和 Windows 版一样，跟哪个由桌宠按看得见挑），在别的工作区的不排；只在启用时做一次，之后照旧只按前台排
     _seedTerminals() {
         const ws = global.workspace_manager.get_active_workspace();
         const open = global.get_window_actors().map(a => a.meta_window)
-            .filter(w => w && this._isTerminal(w) && !w.minimized && w.located_on_workspace(ws));
+            .filter(w => w && this._isTerminal(w) && w.located_on_workspace(ws));
         this._terminals = global.display.sort_windows_by_stacking(open).reverse();   // sort_windows_by_stacking：最下面的在前
     }
 
