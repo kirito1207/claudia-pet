@@ -829,7 +829,7 @@ class Pet:
 
     def known_body_margins(self):
         """窗口比人物大（头顶留着气泡的地方，左右也有空）：人物本体离窗口左、上、右边各多远（窗口像素）。
-        第四个数是脚底离窗口底边多远：窗口底下留给名牌、额度的那块，名牌和额度都不显示时网页报 feetGap，脚就能贴到底边；任一个显示时是 0。
+        第四个数是脚底离窗口底边多远：窗口底下留给名牌、额度的那块，网页报 feetGap = 这块里没被文字占用的那段：名牌和额度都不显示时脚就能贴到底边，显示时只留文字实际占的高度。
         本体 = 网页报来的能点到的区域里最大的那块。碰边、走到边都按本体算，不然头离屏幕顶还有一截就被弹回来
         （2026-11-17 用户说「上边的判定有问题」）。拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去"""
         if (self.dragging or self.flying) and getattr(self, "motion_margins", None):
@@ -849,7 +849,7 @@ class Pet:
         return self.known_body_margins() or (0, 0, 0, 0)
 
     def bounds(self):
-        """窗口左上角能去的范围 (minX, minY, maxX, maxY)：人物本体不出工作区；脚底最低到工作区底边（名牌或额度显示时脚底空位是 0，窗口底边就是工作区底边，文字才看得见）"""
+        """窗口左上角能去的范围 (minX, minY, maxX, maxY)：人物本体不出工作区；脚底最低到工作区底边（名牌或额度显示时脚底空位只算文字下面没用到的那段，文字底边最低到工作区底边，文字才看得见）"""
         l, t, r, b = self.area_rect()
         ml, mt, mr, mb = self.body_margins()
         min_x, max_x = l - ml, max(l - ml, r - self.w + mr)

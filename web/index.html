@@ -690,13 +690,20 @@ function hitRects() {
   }
   return out
 }
-// 脚底到画布底边多远（画布像素）：名牌和额度都不显示时，窗口底下留给文字的底栏是空的，外壳让脚贴到底边（Pet.Follow.cs 的 ClampToArea）；
-// 任一个显示时报 0，文字才不会超出窗口。用布局尺寸量（不含 CSS 变形、Q 弹），不然脚抬一下报的数跟着跳
+// 脚底到画布底边多远（画布像素）：窗口底下留给名牌、额度的底栏里没被文字占用的那段，外壳让脚往下贴（Pet.Follow.cs 的 ClampToArea）。
+// 量的是画布底边到最低的那个看得见的东西：名牌、额度都不显示时是人物脚底；显示时是最下面那行文字，再扣掉点击区域往外留的 4 像素，文字和它的点击区域都不超出窗口。
+// 额度行数一变，空位跟着变。人物用布局尺寸量（不含 CSS 变形、Q 弹），不然脚抬一下报的数跟着跳；名牌、额度不受变形影响，直接量包围盒
 function feetGap() {
-  const c = document.documentElement.classList
-  if (!c.contains('no-name') || !c.contains('no-quota')) return 0
-  const body = $('body'), stage = $('stage')
-  return Math.max(0, Math.round(stage.offsetHeight - body.offsetTop - body.offsetHeight + $('foot').offsetHeight))
+  const body = $('body'), stage = $('stage'), foot = $('foot')
+  const footBottom = toCanvas(foot.getBoundingClientRect()).top + foot.offsetHeight
+  for (const el of [$('quota'), $('caption')]) {
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue
+    const r = toCanvas(el.getBoundingClientRect())
+    if (r.height < 1) continue
+    return Math.max(0, Math.round(footBottom - r.top - r.height - 4))
+  }
+  return Math.max(0, Math.round(stage.offsetHeight - body.offsetTop - body.offsetHeight + foot.offsetHeight))
 }
 function scheduleHitRects() {
   if (hitFrame || !window.chrome?.webview) return
@@ -722,6 +729,8 @@ const hitClasses = new MutationObserver(scheduleHitRects)
 for (const el of hitElements) hitResize.observe(el)
 for (const el of new Set([...hitElements, ...hitTransformElements, document.documentElement]))
   hitClasses.observe(el, { attributes: true, attributeFilter: ['class'] })
+// 名牌换字（空的名牌看不见、不算）、额度换内容时也重量：点击区域和脚下空位都跟着文字走
+for (const el of [$('caption'), $('quota')]) hitClasses.observe(el, { childList: true, characterData: true, subtree: true })
 addEventListener('resize', scheduleHitRects)
 // 手动退出前的告别：这句话钉住，退出前不让别的台词或清空盖掉
 let farewellLine = null
