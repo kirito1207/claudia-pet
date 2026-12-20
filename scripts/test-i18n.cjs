@@ -222,6 +222,22 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
         assert.equal(await page.locator('#vscodeLinuxNote').isVisible(), true);
         fs.mkdirSync(path.join(previews, 'vscode'), { recursive: true });
         await row.screenshot({ path: path.join(previews, 'vscode', `vscode-row-${name}.png`) });
+        // "Add another": one button per place (Claude window, desktop, terminal window), each posts the mode it names and every label fits the row at the narrowest window
+        const addKeys = { claude: 'settings.pets.addInClaude', desktop: 'settings.pets.addOnDesktop', terminal: 'settings.pets.addInTerminal' };
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-add-pet]')].map(b => [b.dataset.addPet, b.textContent, b.disabled])),
+          Object.entries(addKeys).map(([mode, key]) => [mode, words[key], false]), `add buttons in ${name}`);
+        for (const mode of Object.keys(addKeys)) {
+          await page.evaluate(s => { setState(s); messages.length = 0 }, state);
+          await page.locator(`[data-add-pet="${mode}"]`).click();
+          assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'pet', action: 'add', value: mode }], `add button ${mode} in ${name}`);
+        }
+        await page.evaluate(s => setState(s), state);
+        fs.mkdirSync(path.join(previews, 'addpet'), { recursive: true });
+        for (const width of [388, 528]) {
+          await page.setViewportSize({ width, height: 760 });
+          await page.locator('.item:has([data-add-pet])').screenshot({ path: path.join(previews, 'addpet', `addpet-row-${name}-${width}.png`) });
+        }
+        await page.setViewportSize({ width: 528, height: 760 });
       }
       const overflow = () => page.evaluate(() => {
         const bad = [];

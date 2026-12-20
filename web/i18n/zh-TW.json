@@ -67,6 +67,7 @@
  "settings.pets.addMore": "再來一隻",
  "settings.pets.addInClaude": "放在 Claude 視窗裡",
  "settings.pets.addOnDesktop": "放在桌面上",
+ "settings.pets.addInTerminal": "放在終端機視窗裡",
  "settings.pets.deskLayer": "待在桌面上時",
  "settings.pets.deskLayerNote": "所有桌寵一起；有東西全螢幕（影片、簡報放映、遊戲）時讓開，結束全螢幕後回來",
  "settings.pets.layerTop": "一律置頂",

@@ -67,6 +67,7 @@
  "settings.pets.addMore": "Add another",
  "settings.pets.addInClaude": "Put in the Claude window",
  "settings.pets.addOnDesktop": "Put on the desktop",
+ "settings.pets.addInTerminal": "Put in a terminal window",
  "settings.pets.deskLayer": "When on the desktop",
  "settings.pets.deskLayerNote": "Applies to all pets; steps aside when something goes fullscreen (video, slideshow, game) and returns afterward",
  "settings.pets.layerTop": "Always on top",

@@ -33,6 +33,9 @@ h1 { font-size: 15px; margin: 0 0 2px; }
 .item .label { flex: 1; min-width: 0; }
 .item .label small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 .item .ctl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.item.add-pet { flex-wrap: wrap; }
+.item.add-pet .label { flex: 1 1 140px; }
+.item.add-pet .ctl { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 button { font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 7px; padding: 4px 11px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -159,8 +162,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 
 <div class="card" data-tab="pets">
   <div id="pets"></div>
-  <div class="item"><div class="label"><span data-i18n="settings.pets.addMore"></span><small id="petsNote"></small></div>
-    <div class="ctl"><button data-add-pet="claude" data-i18n="settings.pets.addInClaude"></button><button data-add-pet="desktop" data-i18n="settings.pets.addOnDesktop"></button></div></div>
+  <div class="item add-pet"><div class="label"><span data-i18n="settings.pets.addMore"></span><small id="petsNote"></small></div>
+    <div class="ctl"><button data-add-pet="claude" data-i18n="settings.pets.addInClaude"></button><button data-add-pet="desktop" data-i18n="settings.pets.addOnDesktop"></button><button data-add-pet="terminal" data-i18n="settings.pets.addInTerminal"></button></div></div>
 </div>
 <div class="card" data-tab="pets">
   <div class="item hidden" data-only="deskLayer"><div class="label"><span data-i18n="settings.pets.deskLayer"></span><small data-i18n="settings.pets.deskLayerNote"></small></div>
