@@ -82,7 +82,7 @@
  "settings.pets.vscodeOffHint": "VS Code 不算终端机：点它不会换走她，跟着别的终端机窗口",
  "settings.pets.vscodeLinuxNote": "Linux 上「只要终端机」等同「不算」：量不到 VS Code 里终端机面板的范围",
  "settings.pets.helpLabel": "说明",
- "settings.pets.helpNote": "每只都一样：名字、大小、待在哪、闲着做什么各管各的，右键哪只打开的就是哪只的设置；菜单里的「退出」只走那一只，托盘的「全部退出」大家一起走、下次一起回来。快捷键、系统通知、鼠标穿透和「待在桌面上时」所有桌宠共用。",
+ "settings.pets.helpNote": "每只都一样：名字、大小、待在哪、闲着做什么各管各的，右键哪只打开的就是哪只的设置；菜单里的「退出」只走那一只，托盘的「全部退出」大家一起走、下次一起回来。快捷键、系统通知、鼠标穿透、「待在桌面上时」和「VS Code」所有桌宠共用。",
  "settings.claude.integrationsHeading": "接入",
  "settings.claude.runMode": "运行方式",
  "settings.claude.runClaude": "跟着 Claude",

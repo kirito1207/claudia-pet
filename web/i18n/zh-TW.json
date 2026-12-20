@@ -82,7 +82,7 @@
  "settings.pets.vscodeOffHint": "VS Code 不算終端機：點它不會換走她，跟著別的終端機視窗",
  "settings.pets.vscodeLinuxNote": "Linux 上「只要終端機」等同「不算」：量不到 VS Code 裡終端機面板的範圍",
  "settings.pets.helpLabel": "說明",
- "settings.pets.helpNote": "每隻都一樣：名字、大小、待在哪、閒著做什麼各管各的，在哪一隻上按右鍵打開的就是哪一隻的設定；選單裡的「結束」只會讓那一隻離開，系統匣的「全部結束」則是大家一起離開、下次一起回來。快速鍵、系統通知、滑鼠穿透和「待在桌面上時」所有桌寵共用。",
+ "settings.pets.helpNote": "每隻都一樣：名字、大小、待在哪、閒著做什麼各管各的，在哪一隻上按右鍵打開的就是哪一隻的設定；選單裡的「結束」只會讓那一隻離開，系統匣的「全部結束」則是大家一起離開、下次一起回來。快速鍵、系統通知、滑鼠穿透、「待在桌面上時」和「VS Code」所有桌寵共用。",
  "settings.claude.integrationsHeading": "串接",
  "settings.claude.runMode": "執行方式",
  "settings.claude.runClaude": "跟著 Claude",
