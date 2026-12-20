@@ -452,7 +452,23 @@ namespace Claudia
         {
             var (ml, mt, mr, mb) = BodyMargins();
             x = Math.Max(a.Left - ml, Math.Min(x, Math.Max(a.Left - ml, a.Right - w + mr)));
-            y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h + mb)));
+            y = Math.Max(a.Top - mt, Math.Min(y, FeetFloor(a, h, mt, mb)));
+        }
+        /// <summary>窗口左上角能到的最低的 y：脚底最低到 a 的底边（mb = 脚底到窗口底边的空位）</summary>
+        static int FeetFloor(Native.RECT a, int h, int mt, int mb) => Math.Max(a.Top - mt, a.Bottom - h + mb);
+
+        /// <summary>网页报来的脚底空位变了（名牌、额度开关，文字大小）：站在旧地板上的她落到新地板，别处的只按新地板夹；
+        /// 位置是存下的离右下角多远，不跟着改的话下次 Claude 窗口一动她又跳回旧的高度。横向不动。没在摆着（藏着、拖着、飞着）或本体范围未知时不管</summary>
+        void ReplaceForFeetGap(int oldB)
+        {
+            if (dragging || flying || !shownInClaude || KnownBodyMargins() == null || !AreaRect(out var a) || !Native.GetWindowRect(hwnd, out var pr)) return;
+            var (_, mt, _, mb) = BodyMargins();
+            int w = pr.Right - pr.Left, h = pr.Bottom - pr.Top, x = pr.Left, y = pr.Top;
+            if (Math.Abs(y - FeetFloor(a, h, mt, oldB)) <= 2) y = FeetFloor(a, h, mt, mb);   // 差 2 像素内算站在地板上（取整、文字大小改窗口时的误差）
+            ClampToArea(a, w, h, ref x, ref y);
+            if (x == pr.Left && y == pr.Top) return;
+            Native.MoveTo(hwnd, x, y);
+            if (desktopMode) SaveDeskPosition(); else SaveFollowOffsets();
         }
 
         /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）；
