@@ -65,6 +65,60 @@ class TargetViewTests(unittest.TestCase):
         self.assertFalse(window_state.overlaps_any({"covers": [["a"]]}, (0, 0, 10, 10)))
 
 
+class TerminalQueueTests(unittest.TestCase):
+    """The extension reports every focused terminal in terminals (most recent first, each with an id); the pet follows one and falls back down the queue."""
+
+    def term(self, ident, visible=True, focused=False, is_code=False):
+        return dict(view(rect=(ident * 10, 0, 300, 200), visible=visible), id=ident, isCode=is_code, focused=focused)
+
+    def pick(self, views, current=None, vscode="panel"):
+        state = dict(view(), terminals=views)
+        found = window_state.target_view(state, True, vscode, current)
+        return found["id"] if found else None
+
+    def test_follows_the_head_then_falls_back_when_it_is_closed_or_minimized(self):
+        a, b = self.term(1), self.term(2)
+        self.assertEqual(self.pick([b, a]), 2)   # nothing followed yet: the most recent
+        self.assertEqual(self.pick([a], current=2), 1, "closed: the extension dropped it from the queue")
+        b_min = self.term(2, visible=False)
+        self.assertEqual(self.pick([b_min, a], current=2), 1, "minimized or on another workspace: the next available one")
+
+    def test_no_available_terminal_hides_but_keeps_the_followed_one_to_come_back(self):
+        views = [self.term(2, visible=False), self.term(1, visible=False)]
+        kept = window_state.target_view(dict(view(), terminals=views), True, "panel", 2)
+        self.assertEqual(kept["id"], 2)
+        self.assertIsNone(window_state.visible_rect(kept))
+        self.assertIsNone(self.pick(views, current=None), "no followed one and nothing available")
+        self.assertIsNone(self.pick([]))
+        views[1] = self.term(1)
+        self.assertEqual(self.pick(views, current=2), 1, "the followed one is still gone: the one that came back is taken")
+        views[0] = self.term(2)
+        self.assertEqual(self.pick(views, current=2), 2, "the followed one itself came back")
+
+    def test_a_more_recent_terminal_back_in_view_takes_the_pet_only_when_it_is_in_front(self):
+        a, b = self.term(1), self.term(2)
+        self.assertEqual(self.pick([b, a], current=1), 1, "restored without focus: the pet stays")
+        self.assertEqual(self.pick([self.term(2, focused=True), a], current=1), 2, "focused again: the pet returns")
+        self.assertEqual(self.pick([self.term(2, focused=True), a], current=2), 2)
+        self.assertEqual(self.pick([self.term(2, visible=False, focused=True), a], current=1), 1, "in front but not visible does not count")
+
+    def test_vscode_is_left_out_of_the_queue_unless_the_setting_counts_the_window(self):
+        code, plain = self.term(3, is_code=True, focused=True), self.term(1)
+        for mode in ("panel", "off", "garbage"):
+            self.assertEqual(self.pick([code, plain], vscode=mode), 1, mode)
+        self.assertEqual(self.pick([code, plain], vscode="window"), 3)
+        self.assertIsNone(self.pick([code], vscode="off"))
+
+    def test_without_terminals_the_older_extension_fields_are_read_as_before(self):
+        state = dict(view(), terminal=view(rect=(500, 40, 800, 600)))
+        self.assertEqual(window_state.visible_rect(window_state.target_view(state, True)), (500, 40, 1300, 640))
+        state["terminals"] = "x"
+        self.assertEqual(window_state.visible_rect(window_state.target_view(state, True)), (500, 40, 1300, 640))
+        state["terminals"] = [7, None]
+        self.assertIsNone(window_state.target_view(state, True), "an empty queue is a queue: nothing to follow")
+        self.assertEqual(window_state.visible_rect(window_state.target_view(state, False)), (100, 50, 1000, 750), "Claude mode ignores the queue")
+
+
 class VsCodeSettingTests(unittest.TestCase):
     def test_shared_setting_accepts_the_three_values_only(self):
         with tempfile.TemporaryDirectory() as tmp:

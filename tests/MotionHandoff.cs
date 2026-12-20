@@ -324,6 +324,7 @@ namespace Claudia
                 }
                 int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
                 int Top(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+                void ReusedHandle(Pet pet) { foreach (var e in pet.terminals) e.Pid++; }
                 bool Hidden(Pet pet) => Left(pet) <= -5000 && !pet.shownInClaude;
                 bool InTerminal(Pet pet, Native.RECT t) => pet.shownInClaude && Left(pet) == t.Right - windowWidth - pet.offRight && Top(pet) == t.Bottom - windowHeight - pet.offBottom;
                 void Report(Pet pet) { pet.hitRects = hits; pet.ready = true; pet.UpdateHitRects(); }
@@ -371,19 +372,17 @@ namespace Claudia
                 pet1.LoadFollowOffsets();
                 Check(pet1.offRight == Pet.DefaultOffRight + 60, "Returning to the terminal did not read followTerminal");
 
-                // hide rule: minimized, closed target -> hidden; a terminal focused later brings it back
+                // hide rule: with no other terminal to go to, a minimized / hidden / closed target hides the pet (the fallback to another terminal is TestTerminalFallback)
                 pet1.FollowTerminal(right.Handle);
                 Check(InTerminal(pet1, rc), "Pet did not follow the right terminal before it was minimized");
                 right.WindowState = System.Windows.Forms.FormWindowState.Minimized;
                 pet1.FollowPlace();
-                Check(Hidden(pet1), "Pet stayed visible after its terminal was minimized");
+                Check(pet1.terminalHwnd == left.Handle && InTerminal(pet1, lc), "Pet did not fall back to the other terminal when its terminal was minimized");
                 pet1.FollowTerminal(other.Handle);
-                Check(Hidden(pet1), "A non-terminal brought the pet back while its terminal was minimized");
-                pet1.FollowTerminal(left.Handle);
-                Check(InTerminal(pet1, lc), "Pet did not come back when another terminal got focus");
+                Check(InTerminal(pet1, lc), "A non-terminal moved the pet away from the fallback terminal");
                 left.Hide();
                 pet1.FollowPlace();
-                Check(Hidden(pet1), "Pet stayed visible after its terminal was hidden");
+                Check(Hidden(pet1), "Pet stayed visible after its terminal was hidden and the other one was minimized");
                 left.Show();
                 pet1.FollowPlace();
                 Check(InTerminal(pet1, lc), "Pet did not come back when its terminal showed again");
@@ -431,13 +430,13 @@ namespace Claudia
                 var petB = Create(null, null);
                 petB.TrackTerminal(other.Handle);
                 Check(InTerminal(petB, oc), "Pet did not go into the terminal before the stale check");
-                petB.terminalPid++;   // the handle now belongs to another process, as a reused handle would
+                ReusedHandle(petB);   // the handle now belongs to another process, as a reused handle would
                 petB.FollowPlace();
                 Check(Hidden(petB) && petB.terminalHwnd == IntPtr.Zero, "A terminal handle reused by another process was still followed");
                 petB.TrackTerminal(other.Handle);   // really focused again: remembered fresh
                 Check(InTerminal(petB, oc), "Focusing the terminal again did not bring the pet back after the stale drop");
                 petB.SwitchArea(Area.Desktop);
-                petB.terminalPid++;
+                ReusedHandle(petB);
                 petB.SwitchArea(Area.Terminal);
                 Check(Hidden(petB) && petB.terminalHwnd == IntPtr.Zero, "A stale terminal remembered in another mode was followed after switching into terminal mode");
                 Done(petB);
@@ -449,11 +448,13 @@ namespace Claudia
                 gone.Close();
                 var cache = new Native.RECT { Left = 10, Top = 20, Right = 1210, Bottom = 820 };
                 var petC = new Pet(null) { terminalMode = false, terminalHwnd = goneHwnd, terminalPid = gonePid };
+                petC.terminals.Add(new TermEntry { Hwnd = goneHwnd, Pid = gonePid });
                 petC.lastClaude = cache;
                 Check(!petC.RememberTerminal(IntPtr.Zero), "A null focus was taken as a terminal");
                 Check(petC.terminalHwnd == IntPtr.Zero && petC.terminalPid == 0, "A closed terminal was not dropped outside terminal mode");
                 Check(petC.lastClaude.HasValue && Same(petC.lastClaude.Value, cache), "Dropping a stale terminal in Claude mode cleared the Claude position cache");
                 var petD = new Pet(null) { terminalMode = true, terminalHwnd = goneHwnd, terminalPid = gonePid };
+                petD.terminals.Add(new TermEntry { Hwnd = goneHwnd, Pid = gonePid });
                 petD.lastClaude = cache;
                 petD.RememberTerminal(IntPtr.Zero);
                 Check(petD.terminalHwnd == IntPtr.Zero && petD.lastClaude == null, "Dropping a stale terminal in terminal mode kept the followed-window cache");
@@ -485,7 +486,7 @@ namespace Claudia
                 FollowNative.ForegroundWindow = oldForeground;
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
-            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
+            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides only when no other terminal is available (its window is minimized, closed, reused by another process, or none was focused), keeps one shared offset set in followTerminal and applies the startup guard");
         }
         // Setting "VS Code" (app.json vscodeFollow): panel = only the terminal area measured by UI Automation counts (default), window = the whole window, off = not a terminal.
         public static void TestVsCodeFollow()
@@ -582,10 +583,16 @@ namespace Claudia
                 TerminalArea.MeasureNow(code.Handle);
                 pet1.FollowPlace();
                 Check(InArea(pet1, panelRect), "The pet did not come back when the terminal area came back");
-                // a measurement for another window is not used for this one
+                // a measurement for another window is not used for this one (a pet that knows only the never-measured window stays hidden)
                 var other = Fake("other code", "Code.exe", 300, 150);
+                var petNew = Create();
+                petNew.TrackTerminal(other.Handle);
+                Check(petNew.terminalHwnd == other.Handle && Hidden(petNew), "A window that was never measured borrowed the cache of another");
+                // with another measured VS Code behind it, the pet falls back there (the unmeasured one has no terminal area)
+                TerminalArea.MeasureNow(code.Handle);
                 pet1.TrackTerminal(other.Handle);
-                Check(pet1.terminalHwnd == other.Handle && Hidden(pet1), "A window that was never measured borrowed the cache of another");
+                pet1.FollowPlace();
+                Check(pet1.terminalHwnd == code.Handle && InArea(pet1, panelRect), "The pet did not fall back to the measured VS Code window");
                 pet1.TrackTerminal(code.Handle);
                 TerminalArea.MeasureNow(code.Handle);
                 pet1.FollowPlace();
@@ -652,6 +659,169 @@ namespace Claudia
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
             Console.WriteLine("PASS: the VS Code setting counts only the measured terminal area (panel, default; hidden until measured or when absent; moves and resizes with the window), the whole window (window) or not a terminal at all (off), leaves other terminals alone, is shared and rejects bad values");
+        }
+        // Terminals form a most-recently-used queue: when the followed terminal is closed, minimized or has no VS Code terminal area, the pet moves to the next one that is available
+        // (same placement as a focus switch) and hides only when none is; a more recent terminal that becomes available again does not take the pet back until it is focused.
+        public static void TestTerminalFallback()
+        {
+            const int windowWidth = 931, windowHeight = 611, termWidth = 900, termHeight = 700;
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            var exes = new Dictionary<IntPtr, string>();
+            var oldExeOf = FollowNative.ExeOfWindow; var oldForeground = FollowNative.ForegroundWindow;
+            var oldMode = FollowNative.VsCodeMode; var oldQuery = TerminalArea.Query; var oldBackground = TerminalArea.Background;
+            var oldAge = TerminalArea.CandidateMaxAgeMs; var oldSettings = Store.Settings;
+            FollowNative.ExeOfWindow = h => exes.TryGetValue(h, out var e) ? e : null;
+            var front = IntPtr.Zero;
+            FollowNative.ForegroundWindow = () => front;
+            TerminalArea.Background = false;   // no worker thread: MeasureNow stands in for it
+            FollowNative.VsCodeMode = () => "panel";
+            (int, int, int, int)? fakeArea = null;
+            TerminalArea.Query = h => fakeArea;
+            var forms = new List<FakeClaude>();
+            var pets = new List<Pet>();
+            try
+            {
+                FakeClaude Fake(string title, string exe, int x, int y)
+                {
+                    var f = new FakeClaude
+                    {
+                        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0, Text = title,
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(area.Left + x, area.Top + y, termWidth, termHeight),
+                    };
+                    f.Show();
+                    exes[f.Handle] = exe;
+                    forms.Add(f);
+                    return f;
+                }
+                Pet Create()
+                {
+                    Store.Settings = new Dictionary<string, object> { ["mode"] = "terminal" };
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.terminalMode = true;
+                    pet.LoadFollowOffsets();
+                    pets.Add(pet);
+                    return pet;
+                }
+                bool Hidden(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left <= -5000 && !pet.shownInClaude; }
+                bool In(Pet pet, FakeClaude t)   // the pet follows t and stands where the saved offsets put it inside t's target rect
+                {
+                    Native.GetWindowRect(pet.hwnd, out var r);
+                    return pet.terminalHwnd == t.Handle && pet.TargetRect(out var c) && pet.shownInClaude && r.Left == c.Right - windowWidth - pet.offRight && r.Top == c.Bottom - windowHeight - pet.offBottom;
+                }
+                void Minimize(FakeClaude f) => f.WindowState = System.Windows.Forms.FormWindowState.Minimized;
+                void Restore(FakeClaude f) => f.WindowState = System.Windows.Forms.FormWindowState.Normal;
+
+                // a closed terminal: the pet moves to the one used before it, and the closed one leaves the queue
+                var a = Fake("a", "wezterm-gui.exe", 100, 50);
+                var b = Fake("b", "WindowsTerminal.exe", 700, 250);
+                var pet1 = Create();
+                pet1.FollowTerminal(a.Handle); pet1.FollowTerminal(b.Handle);
+                Check(In(pet1, b) && pet1.terminals.Count == 2 && pet1.terminals[0].Hwnd == b.Handle, "Focusing two terminals did not queue the newer first");
+                b.Close();
+                pet1.FollowPlace();
+                Check(In(pet1, a) && !Hidden(pet1), "The pet did not move to the other terminal when its terminal was closed");
+                Check(pet1.terminals.Count == 1 && pet1.terminals[0].Hwnd == a.Handle, "The closed terminal stayed in the queue");
+                pet1.FollowTerminal(a.Handle);
+                Check(pet1.terminals.Count == 1, "Focusing a queued terminal added a second entry");
+                a.Close();
+                pet1.FollowPlace();
+                Check(Hidden(pet1) && pet1.terminals.Count == 0 && pet1.terminalHwnd == IntPtr.Zero, "The pet stayed visible with every terminal closed, or the queue kept a closed window");
+
+                // a minimized terminal: fall back; restoring it does not take the pet back; focusing it does
+                var c = Fake("c", "wezterm-gui.exe", 100, 50);
+                var d = Fake("d", "WindowsTerminal.exe", 700, 250);
+                var pet2 = Create();
+                pet2.FollowTerminal(c.Handle); pet2.FollowTerminal(d.Handle);
+                Check(In(pet2, d), "The pet did not follow the focused terminal");
+                Minimize(d);
+                pet2.FollowPlace();
+                Check(In(pet2, c) && !Hidden(pet2), "The pet did not move to the other terminal when its terminal was minimized");
+                Restore(d);
+                pet2.FollowPlace();
+                Check(In(pet2, c), "A terminal restored without focus took the pet back");
+                pet2.FollowTerminal(d.Handle);
+                Check(In(pet2, d), "Focusing the restored terminal did not bring the pet back");
+                Minimize(c);   // a terminal the pet is not in going away changes nothing
+                pet2.FollowPlace();
+                Check(In(pet2, d), "Minimizing the terminal the pet was not in moved it");
+                Minimize(d);
+                pet2.FollowPlace();
+                Check(Hidden(pet2), "The pet stayed visible with every terminal minimized");
+                Restore(c);   // nothing is followed that is available: the first one back is taken without a focus
+                pet2.FollowPlace();
+                Check(In(pet2, c), "The pet did not come back when the only available terminal was restored");
+
+                // VS Code without a terminal area (panel closed, another tab) is unavailable; it is taken back once the area is there and the window is in front
+                var e = Fake("e", "wezterm-gui.exe", 100, 50);
+                var code = Fake("code", "Code.exe", 400, 150);
+                Check(Pet.WindowFrame(code.Handle, out var frame), "Fake Code window has no frame");
+                var panel = (frame.Left + 20, frame.Bottom - 300, frame.Right - 20, frame.Bottom - 10);
+                fakeArea = panel;
+                TerminalArea.MeasureNow(code.Handle);
+                var pet3 = Create();
+                pet3.FollowTerminal(e.Handle); pet3.FollowTerminal(code.Handle);
+                Check(In(pet3, code) && pet3.TargetRect(out var got) && got.Bottom < frame.Bottom, "The pet did not go into the VS Code terminal area");
+                fakeArea = null;
+                TerminalArea.MeasureNow(code.Handle);
+                pet3.FollowPlace();
+                Check(In(pet3, e) && !Hidden(pet3), "The pet did not fall back to the other terminal when the VS Code terminal area went away");
+                fakeArea = panel;
+                TerminalArea.MeasureNow(code.Handle);
+                pet3.FollowPlace();
+                Check(In(pet3, e), "The VS Code area coming back took the pet back without a focus");
+                front = code.Handle;   // the user is in that window (clicking inside the foreground window sends no foreground event)
+                pet3.FollowPlace();
+                Check(In(pet3, code), "The pet did not return to VS Code that is in front and has its terminal area again");
+                front = IntPtr.Zero;
+
+                // a candidate without a terminal area is skipped; a candidate whose cache is too old is not trusted
+                var h1 = Fake("f", "wezterm-gui.exe", 100, 50);
+                var h2 = Fake("g", "WindowsTerminal.exe", 700, 250);
+                var code2 = Fake("code2", "Code.exe", 300, 100);
+                fakeArea = null;
+                TerminalArea.MeasureNow(code2.Handle);
+                var pet4 = Create();
+                pet4.FollowTerminal(h2.Handle); pet4.FollowTerminal(code2.Handle); pet4.FollowTerminal(h1.Handle);
+                Check(In(pet4, h1), "The pet did not follow the focused terminal");
+                Minimize(h1);
+                pet4.FollowPlace();
+                Check(In(pet4, h2), "The pet did not skip the VS Code window without a terminal area");
+                fakeArea = panel;
+                TerminalArea.MeasureNow(code2.Handle);
+                TerminalArea.CandidateMaxAgeMs = 10;
+                Thread.Sleep(60);
+                Minimize(h2);
+                pet4.FollowPlace();
+                Check(Hidden(pet4), "A VS Code measurement older than the limit was trusted as a candidate");
+                TerminalArea.CandidateMaxAgeMs = oldAge;
+                pet4.FollowPlace();
+                Check(In(pet4, code2), "A fresh measurement did not make the VS Code window the fallback");
+
+                // a measurement the worker finishes after the window was forgotten (closed) is dropped, not cached for good
+                var late = Fake("late", "Code.exe", 200, 80);
+                Check(Pet.WindowFrame(late.Handle, out var lateFrame), "Fake Code window has no frame");
+                fakeArea = panel;
+                TerminalArea.TryGet(late.Handle, lateFrame, out _);   // the pet asked for it: the worker would measure it
+                TerminalArea.Forget(late.Handle);                     // closed between the worker's snapshot and its measurement
+                Check(!TerminalArea.MeasureNow(late.Handle, true) && !TerminalArea.TryGet(late.Handle, lateFrame, out _), "A measurement after Forget was cached");
+                TerminalArea.TryGet(late.Handle, lateFrame, out _);
+                TerminalArea.Query = h => { TerminalArea.Forget(h); return fakeArea; };   // closed while the area was being measured
+                Check(!TerminalArea.MeasureNow(late.Handle, true), "A measurement that overlapped Forget was cached");
+                TerminalArea.Query = h => fakeArea;
+                Check(!TerminalArea.TryGet(late.Handle, lateFrame, out _), "The forgotten window kept a cache entry");
+                Check(TerminalArea.MeasureNow(late.Handle) && TerminalArea.TryGet(late.Handle, lateFrame, out _), "A window that is wanted again was not measured");
+            }
+            finally
+            {
+                foreach (var p in pets) { if (p.moveHook != IntPtr.Zero) FollowNative.Unhook(p.moveHook); if (p.captureHook != IntPtr.Zero) FollowNative.Unhook(p.captureHook); p.Host?.Dispose(); }
+                FollowNative.ExeOfWindow = oldExeOf; FollowNative.ForegroundWindow = oldForeground;
+                FollowNative.VsCodeMode = oldMode; TerminalArea.Query = oldQuery; TerminalArea.Background = oldBackground; TerminalArea.CandidateMaxAgeMs = oldAge;
+                Store.Settings = oldSettings;
+                foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
+            }
+            Console.WriteLine("PASS: a terminal that is closed, minimized or (VS Code) has no terminal area hands the pet to the next available most-recently-used terminal, the pet hides only when none is available, and a terminal that becomes available again takes it back only when it is focused or in front");
         }
         // The pet reads the foreground window itself every tick (a new terminal window is foreground before it is visible and clicking it fires no event),
         // and a mouse-capture end on the followed window starts the layer guard (clicking its title bar raises it above the pet with no foreground event).
@@ -1449,7 +1619,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestTerminalFallback(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

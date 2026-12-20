@@ -4,6 +4,7 @@
 // 这里盯着 Claude 的主窗口：位置、大小、最小化、在不在当前工作区，以及叠在它上面的那些窗口的范围，
 // 一有变化就在会话总线上广播 io.github.kirito1207.ClaudiaPet.StateChanged(JSON)。桌宠收到后自己挪、自己藏。
 // 「待在终端机窗口里」的桌宠跟的是最后点过（获得焦点）的终端机窗口：同样的字段放在状态的 terminal 里，没点过 / 关了就是 {found: false}。
+// 点过的终端机按「最近点过」排成一队，状态的 terminals 按这个顺序报每个窗口（字段同 terminal，再加 id）：桌宠跟的那个看不见了（关了、最小化、在别的工作区）就由桌宠退到队里下一个。
 // 不改 Claude、不动任何窗口、不拦输入。
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -63,8 +64,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._windowHandlers = new Map();   // MetaWindow → [信号 id]
         this._last = '';
         this._pending = 0;
-        this._lastTerminal = null;     // 最后点过的终端机窗口（MetaWindow）
-        this._lastPlainTerminal = null;   // 最后点过的、不是 VS Code 的终端机窗口
+        this._terminals = [];          // 点过的终端机窗口（MetaWindow），最近点过的在前；窗口关了就去掉
 
         this._tracker = Shell.WindowTracker.get_default();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, this);
@@ -99,8 +99,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._dbus?.unexport();
         this._dbus = null;
         this._exeCache = null;
-        this._lastTerminal = null;
-        this._lastPlainTerminal = null;
+        this._terminals = [];
         this._tracker = null;
     }
 
@@ -121,8 +120,8 @@ export default class ClaudiaPetExtension extends Extension {
     _watchWindow(w) {
         if (!w || this._windowHandlers.has(w))
             return;
-        // Claude（和最后点过的终端机）的位置在拖动时每一帧都在变：马上报，不等空闲（桌宠跟得越紧越好）。别的窗口攒一下再报
-        const now = () => (this._isClaude(w) || w === this._lastTerminal || w === this._lastPlainTerminal ? this._emit() : this._queue());
+        // Claude（和点过的终端机）的位置在拖动时每一帧都在变：马上报，不等空闲（桌宠跟得越紧越好）。别的窗口攒一下再报
+        const now = () => (this._isClaude(w) || this._terminals.includes(w) ? this._emit() : this._queue());
         const ids = [
             w.connect('position-changed', now),
             w.connect('size-changed', now),
@@ -130,10 +129,7 @@ export default class ClaudiaPetExtension extends Extension {
             w.connect('workspace-changed', () => this._queue()),
             w.connect('notify::fullscreen', () => this._queue()),
             w.connect('unmanaged', () => {
-                if (w === this._lastTerminal)
-                    this._lastTerminal = null;
-                if (w === this._lastPlainTerminal)
-                    this._lastPlainTerminal = null;
+                this._terminals = this._terminals.filter(t => t !== w);
                 const list = this._windowHandlers.get(w);
                 if (list) for (const id of list) w.disconnect(id);
                 this._windowHandlers.delete(w);
@@ -268,16 +264,16 @@ export default class ClaudiaPetExtension extends Extension {
         state.focusFullscreen = fw && fw.is_fullscreen() && !fw.minimized && !this._isPet(fw) ? rectOf(fw.get_frame_rect()) : null;
         if (main)
             Object.assign(state, this._describe(main, windows, ws));
-        // 最后点过的终端机：前台是终端机就记下它；前台是别的就接着用上一个（关了、从没点过就是 found: false）
-        if (this._isTerminal(fw)) {
-            this._lastTerminal = fw;
-            if (!this._isCode(fw))
-                this._lastPlainTerminal = fw;
-        }
-        const term = this._lastTerminal;
-        state.terminal = term ? {found: true, isCode: this._isCode(term), ...this._describe(term, windows, ws)} : {found: false};
-        const plain = this._lastPlainTerminal;
-        state.terminalNoCode = plain ? {found: true, isCode: false, ...this._describe(plain, windows, ws)} : {found: false};
+        // 点过的终端机：前台是终端机就排到队头；前台是别的就不动（关了的在 unmanaged 里已经去掉）
+        if (this._isTerminal(fw))
+            this._terminals = [fw, ...this._terminals.filter(t => t !== fw)];
+        const describeTerminal = w => ({found: true, isCode: this._isCode(w), ...this._describe(w, windows, ws)});
+        // terminal / terminalNoCode：最后点过的终端机、最后点过的不是 VS Code 的终端机（旧版桌宠只认这两个）
+        const term = this._terminals[0];
+        state.terminal = term ? describeTerminal(term) : {found: false};
+        const plain = this._terminals.find(w => !this._isCode(w));
+        state.terminalNoCode = plain ? describeTerminal(plain) : {found: false};
+        state.terminals = this._terminals.map(w => ({id: w.get_id(), ...describeTerminal(w)}));
         return JSON.stringify(state);
     }
 }

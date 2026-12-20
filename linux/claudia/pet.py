@@ -136,6 +136,7 @@ class Pet:
         self.shown = False
         self.desktop_mode = True
         self.terminal_mode = False   # 待在终端机窗口里（desktop_mode 为假时才有意义）
+        self.terminal_id = None      # 现在跟的终端机窗口的编号（扩展报的 terminals[].id）：它看不见了才退到队里下一个，见 window_state.pick_terminal
         self.was_standalone = False
         self.claude_pids = set()
         self.claude_watch = None
@@ -682,6 +683,7 @@ class Pet:
             self.follow_since = time.monotonic()
             self.claude_seen_at = None
         self.desktop_mode, self.terminal_mode = desktop, terminal
+        self.terminal_id = None   # 进终端机窗口时从队头重新挑
         if reload_offsets:
             self.load_follow_offsets()
         self.last_claude = None
@@ -722,7 +724,13 @@ class Pet:
         return v if v in store.VSCODE_FOLLOWS else "panel"
 
     def target_view(self):
-        return target_view(self.claude_watch.state if self.claude_watch else None, self.terminal_mode, self.vscode_follow())
+        view = target_view(self.claude_watch.state if self.claude_watch else None, self.terminal_mode, self.vscode_follow(), self.terminal_id)
+        if self.terminal_mode:
+            new_id = view.get("id") if view else None
+            if new_id != self.terminal_id:
+                self.terminal_id = new_id
+                self.last_claude = None   # 换了终端机：下一次按存着的离右下角多远摆（和点终端机切过去一样）
+        return view
 
     def target_rect(self):
         """Claude 主窗口（终端机窗口里是最后点过的终端机）看得见时它的范围 (left, top, right, bottom)，
