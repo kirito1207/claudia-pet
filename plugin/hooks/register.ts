@@ -226,6 +226,15 @@ async function askNow($: EngineInterface, m: Mirror): Promise<void> {
   await written
   await notify($, 'waiting')
 }
+// 压缩：压的时候演 compact，压完手动的演开心（压缩命令自己不再有下一轮收尾）、自动的回思考；run 抛错也要收尾
+async function compactPose<T>($: EngineInterface, m: Mirror, isManual: boolean, run: () => Promise<T>): Promise<T> {
+  await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
+  try { return await run() } finally {
+    await put($, m, isManual
+      ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
+      : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
+  }
+}
 // 动作没变、只有焦点或子代理变了：把这个会话的文件刷新一遍（ts 刷成现在，桌宠 600 秒的过期筛选才不会丢掉有焦点的会话）
 function touch($: EngineInterface, m: Mirror): Promise<void> {
   return setState($, { ...m.last, tool: '', ts: now() }, viewOf(m), true)
@@ -267,6 +276,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.command?.name === 'compact') return next(e)   // /compact 由 command.run 管动作；它没有后面的 turn.complete，这里设 mainBusy 会一直忙下去
     void ensurePet($).catch(() => {})
     tools = 0
     m.mainBusy = true
@@ -345,15 +355,12 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // 压缩上下文：只管主对话；手动 /compact 压完这一轮就结束了，得自己收尾
+  // 压缩上下文：只管主对话。手动 /compact 压完这一轮就结束了，得自己收尾；内置安全外挂会跳过它的 session.compact，
+  // 所以手动的认 command.run（没被跳过），session.compact 只管自动压缩（自动压缩的信号取不到，仍演「思考」，压的时候演 compact）
+  on('command.run', { command: 'compact' }, ($, e, next) => compactPose($, m, true, () => next(e)))
   on('session.compact', async ($, e, next) => {
-    const shown = (e.trigger === 'manual' || e.trigger === 'auto') && !e.agentId
-    if (shown) await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
-    const r = await next(e)
-    if (shown) await put($, m, e.trigger === 'manual'
-      ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
-      : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
-    return r
+    if (e.trigger !== 'auto' || e.agentId) return next(e)
+    return compactPose($, m, false, () => next(e))
   })
 
   on('session.measure', async ($, e, next) => {

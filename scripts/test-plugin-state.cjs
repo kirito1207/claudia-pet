@@ -298,8 +298,34 @@ Date.now = () => clock;
   assert.equal(main().pose, 'delegating');
   await state('waiting', 'sandbox request'); assert.equal(main().pose, 'asking');
   await state('busy'); assert.equal(main().pose, 'delegating', 'busy after asking did not return to delegating');
+
+  // /compact: command.run owns the manual pose (compact while it runs, happy after, also when it throws); session.compact only the auto one
+  await send('session.start', {});
+  const during = async (name, e) => {
+    let release; const gate = new Promise(r => { release = r; });
+    const run = handlers[name]($, e, async x => { await gate; return { text: 'ok' }; });
+    await flush(); const seen = { pose: main().pose, event: main().event };
+    release(); await run; await flush();
+    return seen;
+  };
+  assert.deepEqual(await during('command.run', { command: 'compact', args: '' }), { pose: 'compact', event: 'PreCompact' });
+  assert.equal(main().pose, 'happy'); assert.equal(main().event, 'Stop');
+  await send('prompt.submit', { command: { name: 'compact', args: '' } });   // a /compact the engine also raises prompt.submit for: no listening pose, main stays idle
+  assert.equal(main().pose, 'happy', 'prompt.submit of /compact changed the pose');
+  await send('tool.call', { tool: 'Grep', agentId: 'compact-sub' });
+  assert.equal(main().pose, 'delegating', 'prompt.submit of /compact left the main turn busy');
+  await send('session.start', {});
+  await assert.rejects(handlers['command.run']($, { command: 'compact', args: '' }, async () => { throw Error('compact failed'); }), /compact failed/);
+  await flush(); assert.equal(main().pose, 'happy', 'a failing /compact left the compact pose on');
+  await send('session.start', {});
+  assert.deepEqual(await during('session.compact', { trigger: 'auto' }), { pose: 'compact', event: 'PreCompact' });
+  assert.equal(main().pose, 'thinking'); assert.equal(main().event, 'PostCompact');
+  await send('session.start', {});
+  const idleWrites = main().ts;
+  await send('session.compact', { trigger: 'manual' }); await send('session.compact', { trigger: 'auto', agentId: 'sub' });
+  assert.equal(main().pose, 'idle'); assert.equal(main().ts, idleWrites, 'manual or subagent session.compact wrote a pose');
   await send('session.end', {});
 
   Date.now = realNow;
-  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries expire, the engine agent list decides alive / done / gone, without it in-flight entries stay and idle ones leave after 120 s, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist, session.state waiting raises asking once and busy restores the earlier pose');
+  console.log('PASS: plugin state files carry focus and per-subagent poses, done entries expire, the engine agent list decides alive / done / gone, without it in-flight entries stay and idle ones leave after 120 s, main pose untouched, busy-main paths never wait on a write, cleanup timer only runs while entries exist, session.state waiting raises asking once and busy restores the earlier pose, /compact shows compact then happy through command.run and auto compaction shows compact then thinking');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });
