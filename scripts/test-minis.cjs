@@ -473,6 +473,124 @@ function manifest() {
       }
     }
 
+    // ---- 5c. 换到另一侧的递补：这一滑从主角身后过（.behind，z-index 比主角低），滑完回到前面；同侧的滑动一直在前面 ----
+    {
+      const behindDir = path.join(previewDir, 'behind')
+      fs.mkdirSync(behindDir, { recursive: true })
+      const FIRST = 74, PITCH = 82
+      const ids = n => Array.from({ length: n }, (_, i) => 'abcdefgh'[i])
+      const behindFeed = (page, list, doneIds = []) => feed(page, [sess('A', 'thinking', 'focused', { subs: list.map(id => ({ id, pose: 'reading', done: doneIds.includes(id) })) })])
+      const settle = async (page, n) => {
+        await page.waitForFunction(n => Minis.state().length === n && document.querySelectorAll('.mini video.on').length === n, n, { timeout: 8000 })
+        await sleep(1000)
+      }
+      // 每帧记下每个小角色离主角中线的距离、算出来的 z-index、有没有 .behind
+      const sampler = page => page.evaluate(() => {
+        window.__s = []
+        const tick = () => {
+          const body = $('body').getBoundingClientRect(), mainCx = body.left + body.width / 2
+          window.__s.push({ t: performance.now(), m: Object.fromEntries([...document.querySelectorAll('.mini')].map(el => { const r = el.getBoundingClientRect(); const z = getComputedStyle(el).zIndex
+            return [el.dataset.id, { cx: r.left + SHEET.centerX * r.width / SHEET.w - mainCx, z: z === 'auto' ? 0 : +z, behind: el.classList.contains('behind') }] })) })
+          window.__raf = requestAnimationFrame(tick)
+        }
+        tick()
+      })
+      const stopSampler = async page => { await page.evaluate(() => cancelAnimationFrame(window.__raf)); return page.evaluate(() => window.__s) }
+      const mainZ = page => page.evaluate(() => { const z = getComputedStyle($('impact')).zIndex; return z === 'auto' ? 0 : +z })
+      // 滑动中的样本：离出发点、终点都 > 1 像素
+      const sliding = (samples, id, from, to) => samples.filter(s => s.m[id] && Math.abs(s.m[id].cx - from) > 1 && Math.abs(s.m[id].cx - to) > 1)
+
+      // (1) 3 个在跑，最老的走：b（+74 → -74）、c（-156 → +74）换侧，滑动中在主角身后，前后都在前面
+      {
+        const page = await boot()
+        await behindFeed(page, ids(3))
+        await settle(page, 3)
+        const mz = await mainZ(page)
+        await page.screenshot({ path: path.join(behindDir, '1-before.png') })
+        await sampler(page)
+        await behindFeed(page, ids(3), ['a'])
+        await page.waitForFunction(() => { const b = document.querySelector('.mini[data-id=b]'); if (!b) return false
+          const r = b.getBoundingClientRect(), body = $('body').getBoundingClientRect(); return Math.abs(r.left + SHEET.centerX * r.width / SHEET.w - (body.left + body.width / 2)) < 25 }, null, { timeout: 10000, polling: 'raf' })
+        const midState = await page.evaluate(() => ({ b: document.querySelector('.mini[data-id=b]').classList.contains('behind'), c: document.querySelector('.mini[data-id=c]').classList.contains('behind') }))
+        await page.screenshot({ path: path.join(behindDir, '2-mid.png') })
+        await page.waitForFunction(() => Minis.state().length === 2 && !document.querySelector('.mini[data-id=a]'), null, { timeout: 10000 })
+        await sleep(900)
+        const samples = await stopSampler(page)
+        await page.screenshot({ path: path.join(behindDir, '3-after.png') })
+        assert.ok(midState.b && midState.c, `b and c are behind the main at the mid-slide sample ${JSON.stringify(midState)}`)
+        for (const [id, from, to] of [['b', FIRST, -FIRST], ['c', -(FIRST + PITCH), FIRST]]) {
+          const mid = sliding(samples, id, from, to)
+          assert.ok(mid.length >= 3, `${id} has mid-slide samples (${mid.length})`)
+          for (const s of mid) assert.ok(s.m[id].z < mz, `${id} is behind the main mid-slide (z ${s.m[id].z} vs main ${mz}, cx ${s.m[id].cx})`)
+          const aGone = samples.findIndex(s => !s.m.a)   // 递补发生在 a 淡出消失的这一刻
+          assert.ok(aGone > 0, 'a disappears after it was sampled')
+          for (const s of samples.slice(0, aGone)) assert.ok(s.m[id].z >= mz && !s.m[id].behind, `${id} is in front before the slide`)
+          for (const s of samples.slice(-5)) assert.ok(s.m[id].z >= mz && !s.m[id].behind, `${id} is back in front after the slide`)
+        }
+        // 真实绘制顺序：把一个小角色放到主角正前方，命中测试里它在主角上面；加 .behind 后在主角下面
+        const order = await page.evaluate(async () => {
+          document.head.insertAdjacentHTML('beforeend', '<style id="hit">#stage *, #minis, #minis * { pointer-events: auto !important }</style>')
+          const el = document.querySelector('.mini[data-id=b]'), body = $('body'), br = body.getBoundingClientRect()
+          el.style.transition = 'none'; el.style.left = (br.left + br.width / 2 - SHEET.centerX * el.offsetWidth / SHEET.w - $('stage').getBoundingClientRect().left) + 'px'
+          const x = br.left + br.width / 2, y = br.top + br.height * .7
+          const rank = () => { const l = document.elementsFromPoint(x, y); return { mini: l.findIndex(e => e === el || el.contains(e)), main: l.findIndex(e => body.contains(e)) } }
+          const front = rank(); el.classList.add('behind'); const back = rank(); el.classList.remove('behind')
+          return { front, back }
+        })
+        assert.ok(order.front.mini >= 0 && order.front.main >= 0 && order.front.mini < order.front.main, `a mini over the main is painted above it ${JSON.stringify(order)}`)
+        assert.ok(order.back.mini > order.back.main && order.back.main >= 0, `a .behind mini over the main is painted below it ${JSON.stringify(order)}`)
+        await page.close()
+      }
+      // (2) 同侧的滑动一直在前面：a 走后 c 往 slot 0（-156 → -74）补，此时 b 也 done、占着 slot 1，c 不换侧
+      {
+        const page = await boot()
+        await behindFeed(page, ids(3))
+        await settle(page, 3)
+        const mz = await mainZ(page)
+        await sampler(page)
+        await behindFeed(page, ids(3), ['a'])
+        await sleep(1200)
+        await behindFeed(page, ids(3), ['a', 'b'])   // a 还在淡出时 b 也 done
+        await page.waitForFunction(() => !document.querySelector('.mini[data-id=a]'), null, { timeout: 10000 })
+        await page.waitForFunction(() => !document.querySelector('.mini[data-id=b]'), null, { timeout: 10000 })
+        await sleep(900)
+        const samples = await stopSampler(page)
+        const mid = sliding(samples, 'c', -(FIRST + PITCH), -FIRST)
+        assert.ok(mid.length >= 3, `c slides from -156 to -74 (${mid.length} samples)`)
+        for (const s of samples.filter(s => s.m.c)) assert.ok(s.m.c.z >= mz && !s.m.c.behind, `c stays in front for a same-side slide (z ${s.m.c.z}, cx ${s.m.c.cx})`)
+        await page.close()
+      }
+      // (3) 连续两个走：d、e 滑到一半又换一次侧，从第一次出发到最后滑完一直在身后，之后回到前面；同侧的 c 一直在前面
+      {
+        const page = await boot()
+        await behindFeed(page, ids(5))
+        await settle(page, 5)
+        const mz = await mainZ(page)
+        await sampler(page)
+        await behindFeed(page, ids(5), ['a'])
+        await sleep(150)
+        await behindFeed(page, ids(5), ['a', 'b'])
+        await page.waitForFunction(() => Minis.state().length === 3 && !document.querySelector('.mini[data-id=b]'), null, { timeout: 12000 })
+        await sleep(900)
+        const samples = await stopSampler(page)
+        const final = await page.evaluate(() => Object.fromEntries(Minis.state().map(x => [x.id, x.slot])))
+        assert.deepEqual(final, { c: 0, d: 1, e: 2 }, 'final slots: c 0, d 1, e 2')
+        const gone = samples.findIndex(s => !s.m.b)
+        assert.ok(gone > 0, 'b disappears after the second leave')
+        for (const id of ['d', 'e']) {
+          const startCx = samples[0].m[id].cx, endCx = samples[samples.length - 1].m[id].cx
+          const first = samples.findIndex(s => Math.abs(s.m[id].cx - startCx) > 1)
+          const last = samples.length - 1 - [...samples].reverse().findIndex(s => Math.abs(s.m[id].cx - endCx) > 1)
+          assert.ok(first > 0 && last > first, `${id} slides (${first}..${last})`)
+          for (const s of samples.slice(first, last + 1)) assert.ok(s.m[id].z < mz, `${id} stays behind the main from the first slide to the last (cx ${s.m[id].cx}, z ${s.m[id].z})`)
+          for (const s of samples.slice(-5)) assert.ok(s.m[id].z >= mz && !s.m[id].behind, `${id} is back in front once the last slide ends`)
+        }
+        assert.ok(samples.filter(s => s.m.c).every(s => s.m.c.z >= mz), 'c (same side) stays in front')
+        assert.equal(await page.evaluate(() => document.querySelectorAll('.mini.behind').length), 0, 'no mini keeps .behind')
+        await page.close()
+      }
+    }
+
     // ---- 6. 小角色姿态：reading → thinking（至少停 1 秒）→ happy 播一遍后消失 ----
     {
       const page = await boot()
@@ -645,7 +763,8 @@ function manifest() {
     // ---- 9. 截图：有焦点数据、6 个小角色 + 2 张小卡片已在第 7 段保存；7 个小角色在第 5 段保存 ----
     for (const f of ['focused-6minis-2cards.png', 'minis-7.png', 'mockup-compare-4.png']) assert.ok(fs.existsSync(path.join(previewDir, f)), f)
     for (const f of ['before-3minis.png', 'after-2minis.png', 'before-6minis-2waiting.png', 'after-6minis-1waiting.png']) assert.ok(fs.existsSync(path.join(previewDir, 'compact', f)), f)
+    for (const f of ['1-before.png', '2-mid.png', '3-after.png']) assert.ok(fs.existsSync(path.join(previewDir, 'behind', f)), f)
     assert.deepEqual(errors, [])
-    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, idle (with random small actions) instead of delegating while only waiting on subagents, own work pose with subagents, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
+    console.log(`PASS: focus debounce, blurred keeps last, main follows focus, ts refresh no replay, idle (with random small actions) instead of delegating while only waiting on subagents, own work pose with subagents, 7 subagents -> 6 minis + "+1", delegating mini plays busy, mini size and offsets match the mockup (minis in front of the main), a mini that compacts to the other side slides behind the main (back in front afterwards, same-side slides stay in front, repeated crossings stay behind), mini pose hold / happy / removal, cards above head (max 4 + "+N"), focus switch, unknown-focus sessions follow the most recently active one (3 minis for one session, minis + card for two, focus wins once reported), delegating never plays the 派活 clip (no focus data, unknown focus, late subagents). Screenshots: ${previewDir}`)
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

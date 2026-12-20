@@ -1,10 +1,10 @@
 // 子代理小角色：焦点会话的 subagents 每条画一个缩小的她，站在主角左右两侧同一条地平线上（左右各一排最多 3 个，共 6 个，多的在右排末尾上方显示「+N」）。
 // 每个小角色自己一个 <video>（不占 sheet-player 那个单例），播它那条记录的姿态动画；工具之间是 thinking，
-// done: true 的先播一遍 happy 再淡出、让出位置。位置空出来后外侧的小角色按先来后到往内递补（arrange），横向滑过去，永远紧靠主角。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
+// done: true 的先播一遍 happy 再淡出、让出位置。位置空出来后外侧的小角色按先来后到往内递补（arrange），横向滑过去，永远紧靠主角；换到另一侧的要穿过主角，这一滑从主角身后过（.behind），滑完回到前面。同一个小角色至少停 HOLD_MS 才换姿态，快的工具不会闪。
 // 依赖 index.html / sheet-player.js 里的 anim、loadVideo、SHEET、pageHidden。
 const Minis = (() => {
   // 大小、站位照用户的示意图（白底，主角人物高 359、小角色约 188 像素）：小角色高 = 主角高 × .524，主角每个原片像素画 .6412（sheet-player 的 S），所以 SCALE = .524 × .6412 ≈ .336
-  const SCALE = .336, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400
+  const SCALE = .336, MAX = 6, HOLD_MS = 1000, HAPPY_MS = 2500, FADE_MS = 400, BEHIND_MS = 450   // BEHIND_MS：比 left 的 .35 秒过渡略长
   const STAGE_CX = 125, FEET_Y = 231.6   // 舞台（250×241）里主角的中线和脚底（#body 的底边 = 241 × (.211 + .75)）
   // 每侧三个站成一排：最里面一个离中线 FIRST_DX，往外每个再隔 PITCH；脚底都在主角脚底那条线上。
   // 示意图里（左右平均，三个位置按等间距取近似）里面一个离中线 .411 倍主角高、往外每个再隔 .455 倍（主角高 180.2，FIRST_DX = 74、PITCH = 82）：相邻两个的头发几乎挨着，里面两个压在主角裙摆边上，画在主角前面（#minis 在 #impact 后面）
@@ -22,11 +22,20 @@ const Minis = (() => {
     return -1
   }
 
-  // 站到某个位置：left 有 CSS 过渡，换位置时横向滑过去（脚底那条线 top 不动）
+  // 站到某个位置：left 有 CSS 过渡，换位置时横向滑过去（脚底那条线 top 不动）。
+  // 换到另一侧（离中线的偏移变号）的这一滑要穿过主角：这段时间加 .behind，从主角身后过去，滑完（transitionend，或 BEHIND_MS 兜底）再回到前面
   function place(m, slot) {
-    m.slot = slot
+    const moved = m.placed && slot !== m.slot
+    const crosses = moved && slot % 2 !== m.slot % 2
+    m.slot = slot; m.placed = true
     m.el.style.left = slotX(slot) - SHEET.centerX * SCALE + 'px'
+    if (crosses || (moved && m.el.classList.contains('behind'))) {   // 滑到一半又换位置：过渡从当前位置重新开始，继续在身后，兜底计时重来
+      m.el.classList.add('behind')
+      clearTimeout(m.behindTimer)
+      m.behindTimer = setTimeout(() => unbehind(m), BEHIND_MS)
+    }
   }
+  function unbehind(m) { clearTimeout(m.behindTimer); m.el.classList.remove('behind') }
   // 往内递补：done / 正在走的小角色留在原位直到消失；其余按先来后到依次站到没被占的最里面的位置，中间不留空位
   function arrange() {
     const held = new Set([...minis.values()].filter(m => m.done || m.leaving).map(m => m.slot))
@@ -44,8 +53,9 @@ const Minis = (() => {
     el.style.width = SHEET.w * SCALE + 'px'; el.style.height = SHEET.h * SCALE + 'px'
     el.style.top = FEET_Y - SHEET.feetY * SCALE + 'px'
     layer().appendChild(el)
+    el.addEventListener('transitionend', e => { if (e.target === el && e.propertyName === 'left') unbehind(m) })
     requestAnimationFrame(() => el.classList.add('on'))
-    const m = { id, el, slot: 0, pose: null, want: null, done: false, shownAt: 0, timer: 0, leaveTimer: 0, layers: [], leaving: false }
+    const m = { id, el, slot: 0, placed: false, behindTimer: 0, pose: null, want: null, done: false, shownAt: 0, timer: 0, leaveTimer: 0, layers: [], leaving: false }
     place(m, freeSlot())
     minis.set(id, m)
     if (!tickTimer) tickTimer = setInterval(tick, 60)
@@ -107,7 +117,7 @@ const Minis = (() => {
     m.el.classList.remove('on')
     setTimeout(() => {
       for (const c of m.layers) { c.cancel?.(); c.v.pause(); c.v.removeAttribute('src') }
-      m.el.remove(); minis.delete(m.id)
+      clearTimeout(m.behindTimer); m.el.remove(); minis.delete(m.id)
       render()
     }, FADE_MS)
   }
