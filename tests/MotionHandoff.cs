@@ -798,6 +798,20 @@ namespace Claudia
                 TerminalArea.CandidateMaxAgeMs = oldAge;
                 pet4.FollowPlace();
                 Check(In(pet4, code2), "A fresh measurement did not make the VS Code window the fallback");
+
+                // a measurement the worker finishes after the window was forgotten (closed) is dropped, not cached for good
+                var late = Fake("late", "Code.exe", 200, 80);
+                Check(Pet.WindowFrame(late.Handle, out var lateFrame), "Fake Code window has no frame");
+                fakeArea = panel;
+                TerminalArea.TryGet(late.Handle, lateFrame, out _);   // the pet asked for it: the worker would measure it
+                TerminalArea.Forget(late.Handle);                     // closed between the worker's snapshot and its measurement
+                Check(!TerminalArea.MeasureNow(late.Handle, true) && !TerminalArea.TryGet(late.Handle, lateFrame, out _), "A measurement after Forget was cached");
+                TerminalArea.TryGet(late.Handle, lateFrame, out _);
+                TerminalArea.Query = h => { TerminalArea.Forget(h); return fakeArea; };   // closed while the area was being measured
+                Check(!TerminalArea.MeasureNow(late.Handle, true), "A measurement that overlapped Forget was cached");
+                TerminalArea.Query = h => fakeArea;
+                Check(!TerminalArea.TryGet(late.Handle, lateFrame, out _), "The forgotten window kept a cache entry");
+                Check(TerminalArea.MeasureNow(late.Handle) && TerminalArea.TryGet(late.Handle, lateFrame, out _), "A window that is wanted again was not measured");
             }
             finally
             {

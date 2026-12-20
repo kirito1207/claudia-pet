@@ -57,21 +57,23 @@ namespace Claudia
         /// <summary>前台换了、焦点可能从面板挪到编辑区里的终端：不等下一轮，马上量</summary>
         public static void Wake() { if (Background && worker != null) wake.Set(); }
 
-        /// <summary>量一次并存进缓存（后台线程和测试调）；范围变了给出 true。量的当中窗口动了就作废这次，给出 false</summary>
-        public static bool MeasureNow(IntPtr hwnd)
+        /// <summary>量一次并存进缓存（后台线程和测试调）；范围变了给出 true。量的当中窗口动了就作废这次，给出 false。
+        /// onlyIfWanted（后台线程用）：存之前它已经被 Forget（或没人在看了）就不存，免得给关掉的窗口留下没人清的缓存</summary>
+        public static bool MeasureNow(IntPtr hwnd, bool onlyIfWanted = false)
         {
-            if (!Pet.WindowFrame(hwnd, out var before)) return Save(hwnd, before, null);
+            if (!Pet.WindowFrame(hwnd, out var before)) return Save(hwnd, before, null, onlyIfWanted);
             (int, int, int, int)? area = null;
             try { area = Query(hwnd); }
             catch (Exception e) { Store.Log("量 VS Code 终端区域出错: " + e.Message); }
             if (!Pet.WindowFrame(hwnd, out var after) || !Same(before, after)) { wake.Set(); return false; }
-            return Save(hwnd, before, area);
+            return Save(hwnd, before, area, onlyIfWanted);
         }
 
-        static bool Save(IntPtr hwnd, Native.RECT frame, (int, int, int, int)? area)
+        static bool Save(IntPtr hwnd, Native.RECT frame, (int, int, int, int)? area, bool onlyIfWanted)
         {
             lock (gate)
             {
+                if (onlyIfWanted && !wanted.ContainsKey(hwnd)) return false;
                 cache.TryGetValue(hwnd, out var old);
                 var moved = old == null || !Equals(old.Area, area) || !Same(old.Frame, frame);
                 cache[hwnd] = new Entry { Frame = frame, Area = area, At = Environment.TickCount };
@@ -104,7 +106,7 @@ namespace Claudia
                 // 没人在看的窗口不量，VS Code 那边也不用为 UIA 白忙
                 foreach (var h in todo)
                 {
-                    try { if (MeasureNow(h)) Changed?.Invoke(); }
+                    try { if (MeasureNow(h, true)) Changed?.Invoke(); }
                     catch (Exception e) { Store.Log("VS Code 终端区域线程出错: " + e.Message); }
                 }
             }
