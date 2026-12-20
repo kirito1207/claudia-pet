@@ -366,10 +366,13 @@ class Pet:
     def on_web_message(self, m):
         if "hitRects" in m:
             if isinstance(m["hitRects"], list):
+                reported, old_b = self.hit_rects is not None, self.body_margins()[3]
                 self.hit_rects = m["hitRects"]
                 gap = m.get("feetGap")
                 self.feet_gap = gap if isinstance(gap, (int, float)) and not isinstance(gap, bool) and gap > 0 else 0
                 self.update_hit_rects()
+                if reported and self.body_margins()[3] != old_b:   # 第一次报来是启动摆位，不算开关变了
+                    self.replace_for_feet_gap(old_b)
                 if not self.revealed and not getattr(self, "reveal_polling", False):
                     self.reveal_polling = True
                     GLib.timeout_add(100, self.reveal_when_drawn)
@@ -852,6 +855,19 @@ class Pet:
         min_x, max_x = l - ml, max(l - ml, r - self.w + mr)
         min_y, max_y = t - mt, max(t - mt, b - self.h + mb)
         return min_x, min_y, max_x, max_y
+
+    def replace_for_feet_gap(self, old_b):
+        """网页报来的脚底空位变了（名牌、额度开关，文字大小）：站在旧地板上的她落到新地板，别处的只按新地板夹；
+        位置是存下的离右下角多远，不跟着改的话下次 Claude 窗口一动她又跳回旧的高度。横向不动。没在摆着（藏着、拖着、飞着）或本体范围未知时不管"""
+        if self.dragging or self.flying or self.window is None or not self.shown or not self.known_body_margins():
+            return
+        x0, y0, x1, y1 = self.bounds()
+        b = self.body_margins()[3]
+        y = y1 if abs(self.y - (y1 - b + old_b)) <= 2 else self.y   # 差 2 像素内算站在地板上（取整、文字大小改窗口时的误差）
+        y = _clamp(y, y0, y1)
+        if y != self.y:
+            self.move_to(self.x, y)
+            self.save_position()
 
     def place_on_desktop(self, initial=False):
         """启动时 / 回到默认位置：摆到上次的位置；没记过就放主屏幕右下角，站在任务栏上面"""

@@ -170,19 +170,81 @@ namespace Claudia
                 Report(odd, "x"); Check(odd.BodyMargins().b == 0, "A malformed feetGap was not read as 0");
                 Report(odd, -5); Check(odd.BodyMargins().b == 0, "A negative feetGap was not read as 0");
 
-                // the setting changes while the pet stands on the floor: the pet is pulled up to the new floor, and stays put when the floor drops
+                // the setting changes while the page keeps running: the report alone moves the pet (no tick, no resize), the way the live toggle reaches it
+                int SavedDeskY() => Convert.ToInt32(((Dictionary<string, object>)Store.Settings["desk"])["y"]);
                 hidden.DesktopPlace();
                 Check(Top(hidden) == area.Bottom - windowHeight + mb, "Periodic clamp moved a pet that stands on the floor");
                 Report(hidden, 0);
-                hidden.DesktopPlace();
-                Check(Top(hidden) == area.Bottom - windowHeight, "Showing the text did not pull the feet back above the window bottom");
+                Check(Top(hidden) == area.Bottom - windowHeight, "Showing the text did not lift the pet off the old floor when the report came");
+                Check(SavedDeskY() == area.Bottom - windowHeight, "The lifted desk position was not saved");
                 Report(hidden, gap);
-                hidden.DesktopPlace();
-                Check(Top(hidden) == area.Bottom - windowHeight, "Hiding the text moved the pet by itself");
+                Check(Top(hidden) == area.Bottom - windowHeight + mb, "Hiding the text did not drop the pet standing on the floor when the report came");
+                Check(SavedDeskY() == area.Bottom - windowHeight + mb, "The dropped desk position was not saved");
+                Native.GetWindowRect(hidden.hwnd, out var parked);
+                Native.MoveTo(hidden.hwnd, parked.Left, area.Top + 200);   // in the air: neither toggle may move it
+                Report(hidden, 0); Report(hidden, gap);
+                Check(Top(hidden) == area.Top + 200, "A pet in the air was moved by a text toggle");
+                Native.MoveTo(hidden.hwnd, parked.Left, area.Bottom - windowHeight + mb - 1);   // one pixel above the floor still counts as standing
+                Report(hidden, 0); Report(hidden, gap);
+                Check(Top(hidden) == area.Bottom - windowHeight + mb, "A pet one pixel above the floor did not follow the floor down");
+                hidden.dragging = true;
+                Report(hidden, 0);
+                Check(Top(hidden) == area.Bottom - windowHeight + mb, "A dragged pet was moved by a text toggle");
+                hidden.dragging = false;
                 hidden.Host.Dispose(); shown.Host.Dispose(); plain.Host.Dispose(); odd.Host.Dispose();
             }
             finally { Store.Settings = oldSettings; }
-            Console.WriteLine("PASS: feet reach the area bottom (clamp, drag/throw floor, default desk spot) only while the page reports no nameplate and no quota text; the window bottom is the floor otherwise");
+            Console.WriteLine("PASS: feet reach the area bottom (clamp, drag/throw floor, default desk spot) only while the page reports no nameplate and no quota text; the window bottom is the floor otherwise; a text toggle moves a pet standing on the floor to the new floor when the report comes, leaves one in the air alone, and saves the desk position");
+        }
+        // The same toggle inside a Claude window: the pet is re-placed against the window once, the saved offset follows, and the next re-place from the offsets keeps the height.
+        public static void TestFeetOnToggleFollow()
+        {
+            const int windowWidth = 931, windowHeight = 611, claudeWidth = 1200, claudeHeight = 800, gap = 96;
+            var mb = (int)Math.Round(gap * (double)windowWidth / 582);
+            var hits = new object[] { new object[] { 207, 15, 169, 300 } };
+            if (!FollowNative.WorkAreaAt(0, 0, out var area, primary: true)) throw new Exception("No primary work area");
+            var oldSettings = Store.Settings;
+            try
+            {
+                using (var claude = new FakeClaude
+                {
+                    FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0,
+                    StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                    Bounds = new Rectangle(area.Left + 400, area.Top + 50, claudeWidth, claudeHeight),
+                })
+                {
+                    claude.Show();
+                    var probe = new Pet(null) { claudeHwnd = claude.Handle };
+                    if (!probe.TargetRect(out var c)) throw new Exception("Fake Claude window is not visible");
+                    Store.Settings = new Dictionary<string, object> { ["follow"] = new Dictionary<string, object> { ["right"] = 100, ["bottom"] = -mb } };   // feet on the Claude window bottom
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.claudeHwnd = claude.Handle;
+                    pet.ready = true;
+                    pet.LoadFollowOffsets();
+                    int Top() { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+                    int SavedBottom() => Convert.ToInt32(((Dictionary<string, object>)Store.Settings["follow"])["bottom"]);
+                    void Report(double feet) => pet.AcceptHitReport(hits, new Dictionary<string, object> { ["hitRects"] = hits, ["feetGap"] = feet });
+                    void Replace() { pet.lastClaude = null; pet.FollowPlace(); }
+
+                    pet.PlaceAtOffsets();
+                    Report(gap);   // the first report is the startup one
+                    Check(Top() == c.Bottom - windowHeight + mb, "Startup: the feet were not on the Claude window bottom with the text hidden");
+                    Report(0);
+                    Check(Top() == c.Bottom - windowHeight, "Showing the text did not lift the pet in the Claude window when the report came");
+                    Check(SavedBottom() == 0, "The lifted follow offset was not saved: " + SavedBottom());
+                    Replace();
+                    Check(Top() == c.Bottom - windowHeight, "Re-placing from the offsets lost the height after showing the text");
+                    Report(gap);
+                    Check(Top() == c.Bottom - windowHeight + mb, "Hiding the text did not drop the pet in the Claude window when the report came");
+                    Check(SavedBottom() == -mb, "The dropped follow offset was not saved: " + SavedBottom());
+                    Replace();
+                    Check(Top() == c.Bottom - windowHeight + mb, "Re-placing from the offsets lost the height after hiding the text");
+                    pet.Host.Dispose();
+                }
+            }
+            finally { Store.Settings = oldSettings; }
+            Console.WriteLine("PASS: toggling the text moves a pet in the Claude window to the new floor when the report comes, saves the follow offset, and re-placing from the offsets keeps the height");
         }
         sealed class FakeClaude : System.Windows.Forms.Form
         {
@@ -1776,7 +1838,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestTerminalFallback(); Pet.TestTerminalSeed(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestTerminalFallback(); Pet.TestTerminalSeed(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }
