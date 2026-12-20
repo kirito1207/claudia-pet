@@ -96,7 +96,7 @@ namespace Claudia
                 }
                 return;
             }
-            // 每只平级（2026-11-27）：--pet <编号> [--mode desktop|claude] 是负责人叫出来的那几只（见 PetHub.cs）；
+            // 每只平级（2026-11-27）：--pet <编号> [--mode desktop|claude|terminal] 是负责人叫出来的那几只（见 PetHub.cs）；
             // 直接打开的那一只当负责人（见 ChooseIdentity）
             string firstMode = null;
             Mutex leader = null;

@@ -67,6 +67,7 @@
  "settings.pets.addMore": "再来一只",
  "settings.pets.addInClaude": "放在 Claude 窗口里",
  "settings.pets.addOnDesktop": "放在桌面上",
+ "settings.pets.addInTerminal": "放在终端机窗口里",
  "settings.pets.deskLayer": "待在桌面上时",
  "settings.pets.deskLayerNote": "所有桌宠一起；有东西全屏（视频、放映、游戏）时让开，退出全屏后回来",
  "settings.pets.layerTop": "始终最上面",
