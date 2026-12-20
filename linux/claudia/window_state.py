@@ -1,17 +1,26 @@
 """扩展报来的窗口状态里，桌宠要跟的那个窗口的读法（不依赖 gi，方便单独测试）。
 
 状态的写法见 claude_window.py：顶层是 Claude 主窗口（found、rect、visible、covers……），
-terminal 是「最后点过的终端机窗口」，字段同 Claude 的那几个。
+terminal 是「最后点过的终端机窗口」，字段同 Claude 的那几个，再加 isCode（它是 VS Code）；
+terminalNoCode 是「最后点过的、不是 VS Code 的终端机窗口」，字段同 terminal。
 """
 
 
-def target_view(state, terminal):
-    """待在终端机窗口里取 state["terminal"]，不然取 Claude 主窗口（state 本身）；没有就 None"""
+def target_view(state, terminal, vscode="panel"):
+    """待在终端机窗口里取 state["terminal"]，不然取 Claude 主窗口（state 本身）；没有就 None。
+    vscode 是设置里「VS Code」怎么算：只有 "window"（整个窗口）把 VS Code 当终端机；
+    "panel"（只要终端机面板）在 Linux 上量不到面板的范围，和 "off"（不算）一样：最后点的是 VS Code 就改取 terminalNoCode。
+    扩展还没报 isCode（旧版扩展）时分不出 VS Code，照旧取 terminal"""
     if not isinstance(state, dict):
         return None
     if terminal:
         view = state.get("terminal")
-        return view if isinstance(view, dict) else None
+        if not isinstance(view, dict):
+            return None
+        if vscode != "window" and view.get("isCode"):
+            other = state.get("terminalNoCode")
+            return other if isinstance(other, dict) else None
+        return view
     return state
 
 

@@ -205,12 +205,24 @@ console.log('PASS: locale files (keys, kinds, placeholders), dialogue tables, ke
       await page.goto(pathToFileURL(path.join(root, 'web/settings.html')).href);
       const state = { version: 'test', language: table ? 'en' : name, locale: name, size: 1, textSize: 1, textLinked: true, physicsEnabled: true, idleEnabled: true, idleFrequency: 'normal', clickBounce: true,
         notifyResults: true, notifyWaiting: true, notifyBackgroundOnly: true, ceilingBounce: true, physics: { gravity: 1400, throwPower: 1, restitution: .72, groundFriction: 3, elasticity: .12 }, physicsRanges: physics,
-        deskLayer: 'yield', hotkeys: [{ id: 'off', label: 'x' }, { id: 'p', label: 'Ctrl + Alt + P' }], hideHotkey: 'p', hotkeyFailed: false,
+        deskLayer: 'yield', vscodeFollow: 'panel', platform: 'linux', hotkeys: [{ id: 'off', label: 'x' }, { id: 'p', label: 'Ctrl + Alt + P' }], hideHotkey: 'p', hotkeyFailed: false,
         integrations: [{ id: 'plugin', label: 'Claude Code plugin', note: 'Session status and quota; calls her out when a session starts. Applies to new sessions', installed: true }, { id: 'mcp', label: 'Claude desktop (MCP)', note: 'x', installed: false, warn: true }],
-        pets: [{ id: 'main', index: 1, self: true, name: 'claudia', mode: 'claude' }, { id: 'p2', index: 2, name: '', mode: 'desktop', online: false }, { id: 'p3', index: 3, name: '', mode: 'desktop' }], maxPets: 5,
+        pets: [{ id: 'main', index: 1, self: true, name: 'claudia', mode: 'terminal' }, { id: 'p2', index: 2, name: '', mode: 'desktop', online: false }, { id: 'p3', index: 3, name: '', mode: 'desktop' }], maxPets: 5,
         update: { latest: '9.9.9', newer: true, checkedAt: 1764300000, url: 'https://github.com/x/y' }, appVersion: '1.0.0', clickThrough: false };
       await page.evaluate(([s, table, loc]) => { if (table) I18n.define(loc, table); setState(s); }, [state, table, name]);
       assert.equal(await page.evaluate(() => document.documentElement.lang), name);
+      // The VS Code row (shared, below the desktop layer row): three choices in this language, enabled because a pet is in a terminal, the Linux note shown
+      if (!table) {
+        await page.evaluate(() => showTab('pets'));
+        const row = page.locator('.item:has(#vscodeFollow)');
+        const words = JSON.parse(fs.readFileSync(path.join(root, 'web/i18n', name + '.json'), 'utf8'));
+        assert.deepEqual(await page.evaluate(() => [...$('vscodeFollow').children].map(b => [b.dataset.v, b.textContent, b.title, b.disabled])),
+          [['panel', words['settings.pets.vscodePanel'], words['settings.pets.vscodePanelHint'], false], ['window', words['settings.pets.vscodeWindow'], words['settings.pets.vscodeWindowHint'], false], ['off', words['settings.pets.vscodeOff'], words['settings.pets.vscodeOffHint'], false]], `VS Code row in ${name}`);
+        assert.equal(await page.locator('#vscodeLinuxNote').textContent(), words['settings.pets.vscodeLinuxNote']);
+        assert.equal(await page.locator('#vscodeLinuxNote').isVisible(), true);
+        fs.mkdirSync(path.join(previews, 'vscode'), { recursive: true });
+        await row.screenshot({ path: path.join(previews, 'vscode', `vscode-row-${name}.png`) });
+      }
       const overflow = () => page.evaluate(() => {
         const bad = [];
         for (const el of document.querySelectorAll('.tag, .seg button, .pet-line .k, button, .tabs button, .item .ctl, h2, .val')) {

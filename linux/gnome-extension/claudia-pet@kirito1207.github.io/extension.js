@@ -43,6 +43,10 @@ const TERMINAL_EXES = [
     'gnome-terminal-server', 'kgx', 'ptyxis', 'konsole', 'xterm', 'uxterm', 'tilix', 'kitty', 'alacritty', 'wezterm-gui', 'foot', 'terminator',
     'xfce4-terminal', 'code', 'code-oss', 'codium',
 ];
+// 终端机里的 VS Code（上面三张表里那几项）：桌宠按设置里的「VS Code」决定算不算终端机，状态里的 terminal 带 isCode，另外报一份不含 VS Code 的 terminalNoCode
+const CODE_IDS = ['code', 'com.visualstudio.code', 'code-oss', 'codium', 'com.vscodium.codium'];
+const CODE_CLASSES = ['code', 'code-oss', 'vscodium', 'codium'];
+const CODE_EXES = ['code', 'code-oss', 'codium'];
 // 会把 Claude 盖住的窗口类型（菜单、提示、通知这些一闪而过的不算）
 const COVER_TYPES = new Set([
     Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG,
@@ -60,6 +64,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._last = '';
         this._pending = 0;
         this._lastTerminal = null;     // 最后点过的终端机窗口（MetaWindow）
+        this._lastPlainTerminal = null;   // 最后点过的、不是 VS Code 的终端机窗口
 
         this._tracker = Shell.WindowTracker.get_default();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, this);
@@ -95,6 +100,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._dbus = null;
         this._exeCache = null;
         this._lastTerminal = null;
+        this._lastPlainTerminal = null;
         this._tracker = null;
     }
 
@@ -116,7 +122,7 @@ export default class ClaudiaPetExtension extends Extension {
         if (!w || this._windowHandlers.has(w))
             return;
         // Claude（和最后点过的终端机）的位置在拖动时每一帧都在变：马上报，不等空闲（桌宠跟得越紧越好）。别的窗口攒一下再报
-        const now = () => (this._isClaude(w) || w === this._lastTerminal ? this._emit() : this._queue());
+        const now = () => (this._isClaude(w) || w === this._lastTerminal || w === this._lastPlainTerminal ? this._emit() : this._queue());
         const ids = [
             w.connect('position-changed', now),
             w.connect('size-changed', now),
@@ -126,6 +132,8 @@ export default class ClaudiaPetExtension extends Extension {
             w.connect('unmanaged', () => {
                 if (w === this._lastTerminal)
                     this._lastTerminal = null;
+                if (w === this._lastPlainTerminal)
+                    this._lastPlainTerminal = null;
                 const list = this._windowHandlers.get(w);
                 if (list) for (const id of list) w.disconnect(id);
                 this._windowHandlers.delete(w);
@@ -175,6 +183,18 @@ export default class ClaudiaPetExtension extends Extension {
         if (TERMINAL_CLASSES.includes(norm(w.get_wm_class())) || TERMINAL_CLASSES.includes(norm(w.get_gtk_application_id())))
             return true;
         return this._exeIn(w.get_pid(), TERMINAL_EXES);
+    }
+
+    _isCode(w) {
+        if (!w)
+            return false;
+        const norm = s => (s || '').toLowerCase().replace(/\.desktop$/, '');
+        const app = this._tracker?.get_window_app(w);
+        if (app && CODE_IDS.includes(norm(app.get_id())))
+            return true;
+        if (CODE_CLASSES.includes(norm(w.get_wm_class())) || CODE_CLASSES.includes(norm(w.get_gtk_application_id())))
+            return true;
+        return this._exeIn(w.get_pid(), CODE_EXES);
     }
 
     _isPet(w) {
@@ -249,10 +269,15 @@ export default class ClaudiaPetExtension extends Extension {
         if (main)
             Object.assign(state, this._describe(main, windows, ws));
         // 最后点过的终端机：前台是终端机就记下它；前台是别的就接着用上一个（关了、从没点过就是 found: false）
-        if (this._isTerminal(fw))
+        if (this._isTerminal(fw)) {
             this._lastTerminal = fw;
+            if (!this._isCode(fw))
+                this._lastPlainTerminal = fw;
+        }
         const term = this._lastTerminal;
-        state.terminal = term ? {found: true, ...this._describe(term, windows, ws)} : {found: false};
+        state.terminal = term ? {found: true, isCode: this._isCode(term), ...this._describe(term, windows, ws)} : {found: false};
+        const plain = this._lastPlainTerminal;
+        state.terminalNoCode = plain ? {found: true, isCode: false, ...this._describe(plain, windows, ws)} : {found: false};
         return JSON.stringify(state);
     }
 }

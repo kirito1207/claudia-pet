@@ -86,8 +86,32 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await page.evaluate(() => deskLayerSeg.querySelector('.on')?.dataset.v), 'top', 'desk layer must follow later states')
     await page.evaluate(s => setState({ ...s, pets: [{ id: 'p2', index: 1, self: true, name: '', mode: 'claude' }] }), state)
     assert.deepEqual(await petRows(), ['p2'])
+    // 「VS Code」：所有桌宠共用，放在名单外面；只在有一只待在终端机窗口里时才能选；Linux 多一句说明；外壳没报这一项（旧外壳）就整行不显示
+    const vscodeUi = () => page.evaluate(() => ({ on: vscodeSeg.querySelector('.on')?.dataset.v, disabled: [...vscodeSeg.children].map(b => b.disabled), shown: !!vscodeSeg.offsetParent, linux: !!$('vscodeLinuxNote').offsetParent, sharedRow: !!vscodeSeg.closest('.pet-row') }));
+    const vsPets = mode => [{ id: 'main', index: 1, self: true, name: 'claudia', mode }, { id: 'p2', index: 2, name: '', mode: 'desktop' }];
+    await page.evaluate(([s, pets]) => { setState({ ...s, vscodeFollow: 'panel', platform: 'windows', pets, maxPets: 5 }); showTab('pets') }, [state, vsPets('claude')]);
+    assert.deepEqual(await vscodeUi(), { on: 'panel', disabled: [true, true, true], shown: true, linux: false, sharedRow: false }, 'VS Code row is greyed out while no pet is in a terminal');
+    await page.evaluate(([s, pets]) => setState({ ...s, vscodeFollow: 'panel', platform: 'windows', pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.deepEqual(await vscodeUi(), { on: 'panel', disabled: [false, false, false], shown: true, linux: false, sharedRow: false }, 'VS Code row is enabled once a pet is in a terminal');
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#vscodeFollow [data-v="off"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'vscodeFollow', value: 'off' }]);
+    await page.evaluate(() => { messages.length = 0 });
+    await page.locator('#vscodeFollow [data-v="window"]').click();
+    assert.deepEqual(await page.evaluate(() => messages), [{ cmd: 'set', key: 'vscodeFollow', value: 'window' }]);
+    for (const v of ['window', 'off', 'panel']) {
+      await page.evaluate(([s, pets, v]) => setState({ ...s, vscodeFollow: v, pets, maxPets: 5 }), [state, vsPets('terminal'), v]);
+      assert.equal((await vscodeUi()).on, v, 'the VS Code choice follows later states');
+    }
+    await page.evaluate(([s, pets]) => setState({ ...s, pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).on, 'panel', 'no stored VS Code choice shows the default panel');
+    await page.evaluate(([s, pets]) => setState({ ...s, vscodeFollow: 'panel', platform: 'linux', pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).linux, true, 'Linux shows the note that panel behaves like off');
+    await page.evaluate(([s, pets]) => setState({ ...s, pets, maxPets: 5 }), [state, vsPets('terminal')]);
+    assert.equal((await vscodeUi()).shown, false, 'a shell that does not report vscodeFollow hides the row');
     await page.evaluate(() => showTab('look'));
     assert.equal(await page.locator('#deskLayer').isVisible(), false);
+    assert.equal(await page.locator('#vscodeFollow').isVisible(), false);
     for (const tab of ['look','pets','claude','general']) {
       await page.evaluate(tab => showTab(tab), tab);
       for (const width of [388,528]) {

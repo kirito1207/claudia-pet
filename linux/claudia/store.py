@@ -208,6 +208,7 @@ def free_pet_id(usable):
 # 隐藏快捷键、三项任务通知、鼠标穿透、待在桌面上时的层级、界面语言不跟着某一只走：放在 app.json。第一次从原来第一只的设置里搬过来
 APP_FILE = DATA / "app.json"
 APP_KEYS = ("hideHotkey", "notifyResults", "notifyWaiting", "notifyBackgroundOnly", "clickThrough", "deskLayer", "checkUpdates")
+VSCODE_FOLLOWS = ("panel", "window", "off")   # 待在终端机窗口里时 VS Code 怎么算（共用设置 vscodeFollow）：只要终端机面板 / 整个窗口 / 不算
 app = {}
 
 
@@ -244,6 +245,8 @@ def set_app(key, text):
     elif key == "hideHotkey" and text in ("p", "h", "off"):
         value = text
     elif key == "deskLayer" and text in ("top", "yield", "normal"):
+        value = text
+    elif key == "vscodeFollow" and text in VSCODE_FOLLOWS:
         value = text
     elif key == "language" and text in i18n.SETTINGS:
         value = text

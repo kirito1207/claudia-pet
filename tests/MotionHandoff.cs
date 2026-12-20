@@ -423,6 +423,172 @@ namespace Claudia
             }
             Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
         }
+        // Setting "VS Code" (app.json vscodeFollow): panel = only the terminal area measured by UI Automation counts (default), window = the whole window, off = not a terminal.
+        public static void TestVsCodeFollow()
+        {
+            const int windowWidth = 931, windowHeight = 611, termWidth = 900, termHeight = 700;
+            Native.RECT area;
+            if (!FollowNative.WorkAreaAt(0, 0, out area, primary: true)) throw new Exception("No primary work area");
+            var exes = new Dictionary<IntPtr, string>();
+            var oldExeOf = FollowNative.ExeOfWindow; var oldForeground = FollowNative.ForegroundWindow;
+            var oldMode = FollowNative.VsCodeMode; var oldQuery = TerminalArea.Query; var oldBackground = TerminalArea.Background;
+            FollowNative.ExeOfWindow = h => exes.TryGetValue(h, out var e) ? e : null;
+            FollowNative.ForegroundWindow = () => IntPtr.Zero;
+            TerminalArea.Background = false;   // no worker thread: MeasureNow stands in for it
+            var mode = "panel";
+            FollowNative.VsCodeMode = () => mode;
+            (int, int, int, int)? fakeArea = null;
+            TerminalArea.Query = h => fakeArea;
+            var forms = new List<FakeClaude>();
+            var pets = new List<Pet>();
+            try
+            {
+                FakeClaude Fake(string title, string exe, int x, int y)
+                {
+                    var f = new FakeClaude
+                    {
+                        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, ShowInTaskbar = false, Opacity = 0, Text = title,
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(area.Left + x, area.Top + y, termWidth, termHeight),
+                    };
+                    f.Show();
+                    exes[f.Handle] = exe;
+                    forms.Add(f);
+                    return f;
+                }
+                var code = Fake("code", "Code.exe", 100, 50);
+                var wez = Fake("wez", "wezterm-gui.exe", 700, 250);
+                Check(Pet.WindowFrame(code.Handle, out var frame), "Fake Code window has no frame");
+                Check(Pet.WindowFrame(wez.Handle, out var wezFrame), "Fake terminal has no frame");
+                var panel = (frame.Left + 20, frame.Bottom - 300, frame.Right - 20, frame.Bottom - 10);   // a panel along the bottom of the Code window
+                var panelRect = new Native.RECT { Left = panel.Item1, Top = panel.Item2, Right = panel.Item3, Bottom = panel.Item4 };
+
+                // classifier: off drops Code.exe only
+                foreach (var m in new[] { "panel", "window" })
+                {
+                    mode = m;
+                    Check(FollowNative.TerminalOf(code.Handle, out var isCode) == code.Handle && isCode, "Code.exe was not a terminal with the setting " + m);
+                }
+                mode = "off";
+                Check(FollowNative.TerminalOf(code.Handle, out var offIsCode) == IntPtr.Zero && !offIsCode, "Code.exe was a terminal with the setting off");
+                Check(FollowNative.TerminalOf(wez.Handle, out var wezIsCode) == wez.Handle && !wezIsCode, "Another terminal stopped being one with VS Code off");
+                mode = "panel";
+
+                Pet Create()
+                {
+                    Store.Settings = new Dictionary<string, object> { ["mode"] = "terminal" };
+                    var pet = new Pet(null) { Host = new DirectHost("test", windowWidth, windowHeight) { Bounds = new Rectangle(area.Left + 100, area.Top + 100, windowWidth, windowHeight) } };
+                    pet.hwnd = pet.Host.Handle;
+                    pet.terminalMode = true;
+                    pet.LoadFollowOffsets();
+                    pets.Add(pet);
+                    return pet;
+                }
+                int Left(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Left; }
+                int Top(Pet pet) { Native.GetWindowRect(pet.hwnd, out var r); return r.Top; }
+                bool Hidden(Pet pet) => Left(pet) <= -5000 && !pet.shownInClaude;
+                bool InArea(Pet pet, Native.RECT t) => pet.shownInClaude && Left(pet) == t.Right - windowWidth - pet.offRight && Top(pet) == t.Bottom - windowHeight - pet.offBottom;
+                Native.RECT got;
+
+                // panel: hidden until the worker has measured, then placed against the panel, not the window
+                fakeArea = panel;
+                var pet1 = Create();
+                pet1.TrackTerminal(code.Handle);
+                Check(pet1.terminalIsCode && pet1.terminalHwnd == code.Handle, "Code was not remembered as VS Code");
+                Check(Hidden(pet1), "The pet showed before the terminal area was measured");
+                Check(TerminalArea.MeasureNow(code.Handle), "The first measurement did not report a change");
+                pet1.FollowPlace();
+                Check(InArea(pet1, panelRect), "The pet was not placed against the terminal area");
+                Check(pet1.TargetRect(out got) && Same(got, panelRect) && got.Bottom < frame.Bottom, "The panel setting did not give the terminal area as the target");
+                // the window moves: the cached area moves with it before the next measurement
+                code.Left += 50; code.Top += 30;
+                Check(pet1.TargetRect(out got) && got.Left == panelRect.Left + 50 && got.Top == panelRect.Top + 30 && got.Right == panelRect.Right + 50 && got.Bottom == panelRect.Bottom + 30, "The cached terminal area did not follow a window move");
+                pet1.FollowPlace();
+                Check(InArea(pet1, got), "The pet did not follow the window move inside the terminal area");
+                code.Left -= 50; code.Top -= 30;
+                // the window grows to the right and down: left stays, right and bottom edges move with the window edges
+                code.Width += 40; code.Height += 25;
+                Check(pet1.TargetRect(out got) && got.Left == panelRect.Left && got.Right == panelRect.Right + 40 && got.Bottom == panelRect.Bottom + 25, "The cached terminal area did not follow a window resize");
+                code.Width -= 40; code.Height -= 25;
+                // the area disappears (panel closed or another panel tab): hidden like a minimized window; it comes back with the next measurement
+                fakeArea = null;
+                TerminalArea.MeasureNow(code.Handle);
+                pet1.FollowPlace();
+                Check(Hidden(pet1) && !pet1.TargetRect(out _), "The pet stayed visible with no terminal area");
+                fakeArea = panel;
+                TerminalArea.MeasureNow(code.Handle);
+                pet1.FollowPlace();
+                Check(InArea(pet1, panelRect), "The pet did not come back when the terminal area came back");
+                // a measurement for another window is not used for this one
+                var other = Fake("other code", "Code.exe", 300, 150);
+                pet1.TrackTerminal(other.Handle);
+                Check(pet1.terminalHwnd == other.Handle && Hidden(pet1), "A window that was never measured borrowed the cache of another");
+                pet1.TrackTerminal(code.Handle);
+                TerminalArea.MeasureNow(code.Handle);
+                pet1.FollowPlace();
+
+                // window: the whole window, whatever the area says
+                mode = "window";
+                pet1.lastClaude = null; pet1.FollowPlace();
+                Check(pet1.TargetRect(out got) && Same(got, frame) && InArea(pet1, frame), "The window setting did not give the whole window");
+                // another terminal is the whole window under every setting
+                mode = "panel";
+                var pet2 = Create();
+                pet2.TrackTerminal(wez.Handle);
+                Check(!pet2.terminalIsCode && pet2.TargetRect(out got) && Same(got, wezFrame), "A non-VS Code terminal did not keep its whole window under the panel setting");
+
+                // off: the remembered VS Code is forgotten, and focusing it again does not take the pet away from another terminal
+                mode = "panel";
+                pet1.lastClaude = null; pet1.FollowPlace();
+                Check(InArea(pet1, panelRect), "The pet left the terminal area before the off check");
+                mode = "off";
+                pet1.FollowPlace();
+                Check(Hidden(pet1) && pet1.terminalHwnd == IntPtr.Zero && !pet1.terminalIsCode, "Turning VS Code off kept the pet in VS Code");
+                pet1.TrackTerminal(code.Handle);
+                Check(pet1.terminalHwnd == IntPtr.Zero && Hidden(pet1), "Focusing VS Code with the setting off was taken as a terminal");
+                pet1.TrackTerminal(wez.Handle);
+                Check(pet1.terminalHwnd == wez.Handle && InArea(pet1, wezFrame), "Another terminal did not take the pet with VS Code off");
+                pet2.TrackTerminal(wez.Handle);
+                pet2.TrackTerminal(code.Handle);
+                Check(pet2.terminalHwnd == wez.Handle, "Focusing VS Code with the setting off replaced the remembered terminal");
+                // off in Claude mode: a remembered Code is dropped by the next focus change too
+                var pet3 = Create();
+                mode = "window"; pet3.terminalMode = false; pet3.TrackTerminal(code.Handle);
+                Check(pet3.terminalHwnd == code.Handle, "Code was not remembered outside terminal mode");
+                mode = "off"; pet3.TrackTerminal(IntPtr.Zero);
+                Check(pet3.terminalHwnd == IntPtr.Zero, "A remembered VS Code survived the off setting outside terminal mode");
+
+                // the setting itself: default panel, three values, shared (app.json), shown to the page, changed from the page
+                Store.App = new Dictionary<string, object>();
+                Check(Store.VsCodeFollow == "panel", "The default was not panel");
+                foreach (var v in new[] { "window", "off", "panel" })
+                {
+                    Check(Store.SetApp("vscodeFollow", v, out var error) && error == "" && Store.VsCodeFollow == v, "vscodeFollow " + v + " was not stored");
+                    Check((string)new Pet(null).SettingsState()["vscodeFollow"] == v, "The settings page state lacks vscodeFollow " + v);
+                }
+                Store.SetApp("vscodeFollow", "off", out _);
+                foreach (var bad in new[] { "", "Panel", "all", "true", null })
+                {
+                    Check(!Store.SetApp("vscodeFollow", bad, out var error) && error != "" && Store.VsCodeFollow == "off", "vscodeFollow " + (bad ?? "null") + " was accepted");
+                }
+                Store.App = new Dictionary<string, object> { ["vscodeFollow"] = "garbage" };
+                Check(Store.VsCodeFollow == "panel", "A garbage stored value was not read as panel");
+                Store.App = new Dictionary<string, object>();
+                var page = new Pet(null);
+                page.HandleSettings(new Dictionary<string, object> { ["cmd"] = "set", ["key"] = "vscodeFollow", ["value"] = "window" });
+                Check(Store.VsCodeFollow == "window", "The page command did not change vscodeFollow");
+                page.HandleSettings(new Dictionary<string, object> { ["cmd"] = "set", ["key"] = "vscodeFollow", ["value"] = "nonsense" });
+                Check(Store.VsCodeFollow == "window", "A bad page value changed vscodeFollow");
+                Store.App = new Dictionary<string, object>();
+            }
+            finally
+            {
+                foreach (var p in pets) { if (p.moveHook != IntPtr.Zero) FollowNative.Unhook(p.moveHook); p.Host?.Dispose(); }
+                FollowNative.ExeOfWindow = oldExeOf; FollowNative.ForegroundWindow = oldForeground;
+                FollowNative.VsCodeMode = oldMode; TerminalArea.Query = oldQuery; TerminalArea.Background = oldBackground;
+                foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
+            }
+            Console.WriteLine("PASS: the VS Code setting counts only the measured terminal area (panel, default; hidden until measured or when absent; moves and resizes with the window), the whole window (window) or not a terminal at all (off), leaves other terminals alone, is shared and rejects bad values");
+        }
         // The pet reads the foreground window itself every tick (a new terminal window is foreground before it is visible and clicking it fires no event),
         // and a mouse-capture end on the followed window starts the layer guard (clicking its title bar raises it above the pet with no foreground event).
         public static void TestFollowForeground()
@@ -1219,7 +1385,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFollowPosition(); Pet.TestFollowTerminal(); Pet.TestVsCodeFollow(); Pet.TestFollowForeground(); Pet.TestActionMenu(id + "-menu"); Pet.TestAppearance(); Pet.TestTextScale(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

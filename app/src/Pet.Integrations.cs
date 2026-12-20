@@ -43,7 +43,7 @@ namespace Claudia
                 ["integrations"] = ClaudeIntegrations(),
                 ["runMode"] = Store.Standalone ? "standalone" : "claude",
                 ["pets"] = PetList(), ["maxPets"] = Store.MaxPets,
-                ["deskLayer"] = DeskLayer,
+                ["deskLayer"] = DeskLayer, ["vscodeFollow"] = Store.VsCodeFollow,   // 所有桌宠共用
                 ["clickThrough"] = ClickThrough,   // 所有桌宠共用
                 ["checkUpdates"] = Store.AppOn("checkUpdates"), ["update"] = UpdateCheck.ForPage(isLeader && updateChecking),   // 检查更新（UpdateCheck.cs）
             };
@@ -85,6 +85,7 @@ namespace Claudia
                             if (value is string rm && (rm == "claude" || rm == "standalone")) { Store.SetStandalone(rm == "standalone"); CheckRunMode(); }
                             break;
                         case "deskLayer": SetDeskLayer(value); break;
+                        case "vscodeFollow": if (value is string vf && Array.IndexOf(Store.VsCodeFollows, vf) >= 0) SetApp("vscodeFollow", vf); break;   // 共用设置：大家一起换
                         case "clickThrough": if (value is bool) SetClickThrough(on); break;
                         case "aura":
                             if (value is string m && (m == "auto" || m == "on" || m == "off")) { Store.Settings["auraMode"] = m; Store.SaveSettings(); Js($"setAuraMode({Q(m)})"); }

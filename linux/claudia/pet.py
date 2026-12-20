@@ -714,8 +714,12 @@ class Pet:
             except (TypeError, ValueError):
                 pass
 
+    def vscode_follow(self):
+        v = store.app.get("vscodeFollow")   # 所有桌宠共用
+        return v if v in store.VSCODE_FOLLOWS else "panel"
+
     def target_view(self):
-        return target_view(self.claude_watch.state if self.claude_watch else None, self.terminal_mode)
+        return target_view(self.claude_watch.state if self.claude_watch else None, self.terminal_mode, self.vscode_follow())
 
     def target_rect(self):
         """Claude 主窗口（终端机窗口里是最后点过的终端机）看得见时它的范围 (left, top, right, bottom)，
@@ -1623,7 +1627,7 @@ class Pet:
             "runMode": "standalone" if store.standalone() else "claude",
             "language": store.app.get("language") if store.app.get("language") in i18n.LOCALES else "auto", "locale": i18n.current(),
             "pets": self.pet_list(), "maxPets": store.MAX_PETS,
-            "deskLayer": self.desk_layer(), "deskLayers": list(self.DESK_LAYERS),
+            "deskLayer": self.desk_layer(), "deskLayers": list(self.DESK_LAYERS), "vscodeFollow": self.vscode_follow(),
             "clickThrough": self.click_through(),   # 所有桌宠共用
             "checkUpdates": store.app_on("checkUpdates"),   # 检查更新（update.py）
             "update": update.for_page(self.is_leader and self.update_checking),
@@ -1673,6 +1677,9 @@ class Pet:
                     self.js(f"setQuotaStyle({store.dumps(value)})")
             elif key == "deskLayer":
                 self.set_desk_layer(value)
+            elif key == "vscodeFollow":
+                if value in store.VSCODE_FOLLOWS:   # 共用设置：大家一起换
+                    self.set_app("vscodeFollow", value)
             elif key == "language":
                 if value in i18n.SETTINGS:   # 共用设置：大家一起换
                     self.set_app("language", value)
@@ -1886,6 +1893,8 @@ class Pet:
         self.applied_hit = None
         self.apply_input_shape(force_empty=not self.on_screen())
         self.update_yield()   # 待在桌面上时的层级
+        if self.terminal_mode and not self.desktop_mode:
+            self.follow_place()   # 「VS Code」换了算法：马上照新的跟
         if self.is_leader:
             self.register_hotkey()
             if self.tray:   # 托盘菜单是事先做好的：勾选状态跟着变
