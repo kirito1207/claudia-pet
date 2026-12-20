@@ -5,6 +5,7 @@
 // 一有变化就在会话总线上广播 io.github.kirito1207.ClaudiaPet.StateChanged(JSON)。桌宠收到后自己挪、自己藏。
 // 「待在终端机窗口里」的桌宠跟的是最后点过（获得焦点）的终端机窗口：同样的字段放在状态的 terminal 里，没点过 / 关了就是 {found: false}。
 // 点过的终端机按「最近点过」排成一队，状态的 terminals 按这个顺序报每个窗口（字段同 terminal，再加 id）：桌宠跟的那个看不见了（关了、最小化、在别的工作区）就由桌宠退到队里下一个。
+// 扩展启用时队是空的，就按此刻开着的终端机的层叠顺序排进去（_seedTerminals），之后只按前台排。
 // 不改 Claude、不动任何窗口、不拦输入。
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -79,6 +80,7 @@ export default class ClaudiaPetExtension extends Extension {
         this._connect(global.workspace_manager, 'active-workspace-changed', () => this._queue());
         for (const actor of global.get_window_actors())
             this._watchWindow(actor.meta_window);
+        this._seedTerminals();
         this._emit();
     }
 
@@ -195,6 +197,15 @@ export default class ClaudiaPetExtension extends Extension {
 
     _isPet(w) {
         return w.get_wm_class() === PET_CLASS || w.get_wm_class_instance() === PET_CLASS;
+    }
+
+    // 启用时队是空的：按层叠顺序把现在开着的终端机排进去（最上面的在队头），不然桌宠要等你点一下终端机才出来。
+    // 最小化的也排（和 Windows 版一样，跟哪个由桌宠按看得见挑），在别的工作区的不排；只在启用时做一次，之后照旧只按前台排
+    _seedTerminals() {
+        const ws = global.workspace_manager.get_active_workspace();
+        const open = global.get_window_actors().map(a => a.meta_window)
+            .filter(w => w && this._isTerminal(w) && w.located_on_workspace(ws));
+        this._terminals = global.display.sort_windows_by_stacking(open).reverse();   // sort_windows_by_stacking：最下面的在前
     }
 
     // ---- 报告 ----
