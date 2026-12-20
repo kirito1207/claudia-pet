@@ -690,6 +690,14 @@ function hitRects() {
   }
   return out
 }
+// 脚底到画布底边多远（画布像素）：名牌和额度都不显示时，窗口底下留给文字的底栏是空的，外壳让脚贴到底边（Pet.Follow.cs 的 ClampToArea）；
+// 任一个显示时报 0，文字才不会超出窗口。用布局尺寸量（不含 CSS 变形、Q 弹），不然脚抬一下报的数跟着跳
+function feetGap() {
+  const c = document.documentElement.classList
+  if (!c.contains('no-name') || !c.contains('no-quota')) return 0
+  const body = $('body'), stage = $('stage')
+  return Math.max(0, Math.round(stage.offsetHeight - body.offsetTop - body.offsetHeight + $('foot').offsetHeight))
+}
 function scheduleHitRects() {
   if (hitFrame || !window.chrome?.webview) return
   clearTimeout(hitAnimationTimer)
@@ -699,10 +707,10 @@ function scheduleHitRects() {
     // 往外滑走的时候（退出的 leaving、「再见」动作的 m-dash）不报新位置：外壳按点击区域算人物本体、把她夹在工作区里，
     // 滑到边上会被当成出界拉回来，靠边退出时一卡一卡的（2026-11-26 用户反馈）。滑走时也不需要点到她；类名去掉后照常报
     if ($('stage').classList.contains('leaving') || $('body').classList.contains('m-dash')) return
-    const rects = hitRects(), key = JSON.stringify(rects)
+    const rects = hitRects(), gap = feetGap(), key = JSON.stringify([rects, gap])
     if (key !== lastHitRects) {
       lastHitRects = key
-      window.chrome.webview.postMessage({ hitRects: rects })
+      window.chrome.webview.postMessage({ hitRects: rects, feetGap: gap })
     }
     // CSS 变形和 Q 弹不改变布局尺寸，沿用原来的采样间隔，但只在动画期间由网页自己量。
     if (hitTransformElements.some(el => el.getAnimations().some(a => a.pending || a.playState === 'running' || bodyAnimations.has(a))))

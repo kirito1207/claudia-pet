@@ -362,10 +362,12 @@ namespace Claudia
 
         // 窗口比人物大（头顶留着气泡，左右给动作留空：子代理小角色会站到人物两边，窗口宽 582）。
         // 碰边、走到边、夹回看得见的地方都按人物本体算，不按窗口边，不然人离屏幕边还空着一截就被弹回来（同 Linux 版 body_margins）。
-        // 本体 = 网页报来的能点到的区域里最大的那块；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去
-        (int l, int t, int r)? motionMargins;
+        // 本体 = 网页报来的能点到的区域里最大的那块；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去。
+        // b = 脚底到窗口底边的空位：窗口底下留给名牌、额度的那块，名牌和额度都不显示时网页报 feetGap，脚就能贴到底边；任一个显示时是 0
+        (int l, int t, int r, int b)? motionMargins;
+        double feetGap;   // 网页报来的脚底到画布底边多远（画布像素），随 hitRects 一起来（见 AcceptHitReport）
         // 网页还没报过能点到的区域（刚启动、刚换页）时本体范围未知：返回 null；碰边的地方按 (0, 0, 0) 算，要保存的位置、读回来的位置不能按这个夹
-        (int l, int t, int r)? KnownBodyMargins()
+        (int l, int t, int r, int b)? KnownBodyMargins()
         {
             if ((dragging || flying) && motionMargins.HasValue) return motionMargins.Value;
             if (Host == null || hitRects == null || pageW <= 0) return null;
@@ -380,15 +382,15 @@ namespace Claudia
             if (best == null) return null;
             var z = Host.Width / pageW;   // 画布像素 → 窗口物理像素（同 UpdateHitRects）
             return (Math.Max(0, (int)Math.Round(best[0] * z)), Math.Max(0, (int)Math.Round(best[1] * z)),
-                    Math.Max(0, (int)Math.Round(Host.Width - (best[0] + best[2]) * z)));
+                    Math.Max(0, (int)Math.Round(Host.Width - (best[0] + best[2]) * z)), Math.Max(0, (int)Math.Round(feetGap * z)));
         }
-        (int l, int t, int r) BodyMargins() => KnownBodyMargins() ?? (0, 0, 0);
-        /// <summary>把窗口左上角夹进 a：人物本体不出 a 的左、上、右边；脚底站在 a 的底边上（名牌、额度要看得见）</summary>
+        (int l, int t, int r, int b) BodyMargins() => KnownBodyMargins() ?? (0, 0, 0, 0);
+        /// <summary>把窗口左上角夹进 a：人物本体不出 a 的左、上、右边；脚底最低到 a 的底边（名牌或额度显示时 b = 0，窗口底边就是 a 的底边，文字才看得见）</summary>
         void ClampToArea(Native.RECT a, int w, int h, ref int x, ref int y)
         {
-            var (ml, mt, mr) = BodyMargins();
+            var (ml, mt, mr, mb) = BodyMargins();
             x = Math.Max(a.Left - ml, Math.Min(x, Math.Max(a.Left - ml, a.Right - w + mr)));
-            y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h)));
+            y = Math.Max(a.Top - mt, Math.Min(y, Math.Max(a.Top - mt, a.Bottom - h + mb)));
         }
 
         /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）</summary>
@@ -448,7 +450,7 @@ namespace Claudia
             else
             {
                 if (!FollowNative.WorkAreaAt(0, 0, out a, primary: true)) return;
-                x = a.Right - w - HomeOffRight; y = a.Bottom - h;
+                x = a.Right - w - HomeOffRight; y = a.Bottom - h + BodyMargins().b;
             }
             // 存下的位置按人物本体夹；本体范围未知时先原样摆，网页报来后由 ClampDesktopWindow 夹
             if (!saved || KnownBodyMargins() != null) ClampToArea(a, w, h, ref x, ref y);

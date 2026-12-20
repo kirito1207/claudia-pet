@@ -253,6 +253,55 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await page.evaluate(() => messages.filter(m => m.hitRects).length), updates, 'unchanged hit regions were resent');
     await page.evaluate(() => setShowName(true));
     await page.waitForFunction(() => messages.at(-1)?.hitRects?.length === 3);
+    // 脚底到画布底边（feetGap）：名牌和额度都关着时报「脚到底边」那段空位，任一个开着报 0；开关、文字大小一变马上重报。
+    // 这段空位 = 底栏最小高度 62 × max(1, k) + 人物框下面的 9.4（舞台 241 × (1 - 21.1% - 75%)），默认 k = 1.4：87 + 9.4 ≈ 96
+    const feetPage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await feetPage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await feetPage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      const feet = () => feetPage.evaluate(() => messages.at(-1)?.feetGap);
+      const feetIs = (test, why) => feetPage.waitForFunction(`(() => { const g = messages.at(-1)?.feetGap; return ${test} })()`, null, { timeout: 4000 }).catch(async () => { throw new Error(`${why}: last feetGap ${JSON.stringify(await feet())}`) });
+      const layout = TextSize.layout(1, TextSize.effectiveText(1, 1, true));   // k 1.4, 582 x 441
+      await feetPage.setViewportSize({ width: layout.w, height: layout.h });
+      await feetPage.evaluate(([info, textSize, linked]) => {
+        init({ characters: { claude: info } }); setCharacter('claude', true); setSizes(1, textSize, linked);
+        setShowName(false); setQuotaStyle('off');
+      }, [info, 1, true]);
+      await feetIs('g >= 95 && g <= 98', 'nameplate and quota hidden at text 100% must report the 87 + 9.4 px under the feet');
+      // 独立量一遍：画布高 - #body 底边（页面静止时量，Q 弹、呼吸会让包围盒有几像素的偏差）
+      const measured = await feetPage.evaluate(() => { const b = $('body').getBoundingClientRect(); return innerHeight - b.bottom });
+      assert.ok(Math.abs(measured - await feet()) <= 3, `feetGap ${await feet()} must match the measured feet-to-bottom ${measured}`);
+      await feetPage.evaluate(() => setShowName(true));
+      await feetIs('g === 0', 'a shown nameplate must report 0');
+      await feetPage.evaluate(() => setShowName(false));
+      await feetIs('g >= 95 && g <= 98', 'hiding the nameplate again must report the gap again');
+      await feetPage.evaluate(() => setQuotaStyle('text'));
+      await feetIs('g === 0', 'a quota shown as text must report 0 even before any quota arrives');
+      await feetPage.evaluate(() => setQuotaStyle('bars'));
+      await feetIs('g === 0', 'a quota shown as bars must report 0');
+      await feetPage.evaluate(() => setQuotaStyle('off'));
+      await feetIs('g >= 95 && g <= 98', 'turning the quota off must report the gap again');
+      // 文字大小变了（k 变小，底栏回到最小 62）：空位跟着重报 = 62 + 9.4。窗口还没跟着变（网页比画布大，refit 等比放大）时报的仍是画布像素；窗口再跟上也一样
+      const small = TextSize.layout(1, TextSize.effectiveText(1, 0.6, false));
+      await feetPage.evaluate(() => setSizes(1, 0.6, false));
+      await feetIs('g >= 70 && g <= 73', 'a smaller text size must report its own gap (62 + 9.4) before the window follows');
+      await feetPage.setViewportSize({ width: small.w, height: small.h });
+      await feetPage.waitForTimeout(300);
+      await feetIs('g >= 70 && g <= 73', 'the gap must stay the same once the window has the new size');
+    } finally { await feetPage.close(); }
+    // 名牌、额度都没有内容（没有角色）时点击区域不变，只有空位变：也要重报
+    const barePage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await barePage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await barePage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      await barePage.setViewportSize({ width: 582, height: 441 });
+      await barePage.evaluate(() => { setSizes(1, 1, true); setMotionActive(true); setShowName(false); setQuotaStyle('off'); });
+      await barePage.waitForFunction(() => messages.at(-1)?.feetGap > 0);
+      await barePage.waitForTimeout(400);
+      await barePage.evaluate(() => { messages.length = 0; setQuotaStyle('text'); });
+      await barePage.waitForFunction(() => messages.length > 0);
+      assert.deepEqual(await barePage.evaluate(() => messages.map(m => m.feetGap)), [0], 'a change of the gap alone (hit regions the same) must still be reported once');
+    } finally { await barePage.close(); }
     const before = await page.locator('#quota').boundingBox();
     await page.evaluate(() => { setBehavior({ squashAmount: .25 }); landingImpact(1400) });
     await page.waitForTimeout(65);

@@ -130,6 +130,7 @@ class Pet:
         self.x = self.y = 0
         self.w, self.h = BASE_W, BASE_H
         self.hit_rects = None
+        self.feet_gap = 0   # 网页报来的脚底到画布底边多远（画布像素），随 hitRects 一起来
         self.applied_hit = None
         self.concealed = self.session_locked = self.user_hidden = False
         self.shown = False
@@ -365,6 +366,8 @@ class Pet:
         if "hitRects" in m:
             if isinstance(m["hitRects"], list):
                 self.hit_rects = m["hitRects"]
+                gap = m.get("feetGap")
+                self.feet_gap = gap if isinstance(gap, (int, float)) and not isinstance(gap, bool) and gap > 0 else 0
                 self.update_hit_rects()
                 if not self.revealed and not getattr(self, "reveal_polling", False):
                     self.reveal_polling = True
@@ -815,6 +818,7 @@ class Pet:
 
     def known_body_margins(self):
         """窗口比人物大（头顶留着气泡的地方，左右也有空）：人物本体离窗口左、上、右边各多远（窗口像素）。
+        第四个数是脚底离窗口底边多远：窗口底下留给名牌、额度的那块，名牌和额度都不显示时网页报 feetGap，脚就能贴到底边；任一个显示时是 0。
         本体 = 网页报来的能点到的区域里最大的那块。碰边、走到边都按本体算，不然头离屏幕顶还有一截就被弹回来
         （2026-11-17 用户说「上边的判定有问题」）。拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去"""
         if (self.dragging or self.flying) and getattr(self, "motion_margins", None):
@@ -827,17 +831,18 @@ class Pet:
         if best is None:
             return None   # 网页还没报过能点到的区域（刚启动、刚换页）：本体范围未知；要保存的位置、读回来的位置不能按 0 夹
         z = self.zoom()
-        return max(0, round(best[0] * z)), max(0, round(best[1] * z)), max(0, round(self.w - (best[0] + best[2]) * z))
+        return (max(0, round(best[0] * z)), max(0, round(best[1] * z)), max(0, round(self.w - (best[0] + best[2]) * z)),
+                max(0, round(self.feet_gap * z)))
 
     def body_margins(self):
-        return self.known_body_margins() or (0, 0, 0)
+        return self.known_body_margins() or (0, 0, 0, 0)
 
     def bounds(self):
-        """窗口左上角能去的范围 (minX, minY, maxX, maxY)：人物本体不出工作区；脚底站在工作区底边上（名牌、额度要看得见）"""
+        """窗口左上角能去的范围 (minX, minY, maxX, maxY)：人物本体不出工作区；脚底最低到工作区底边（名牌或额度显示时脚底空位是 0，窗口底边就是工作区底边，文字才看得见）"""
         l, t, r, b = self.area_rect()
-        ml, mt, mr = self.body_margins()
+        ml, mt, mr, mb = self.body_margins()
         min_x, max_x = l - ml, max(l - ml, r - self.w + mr)
-        min_y, max_y = t - mt, max(t - mt, b - self.h)
+        min_y, max_y = t - mt, max(t - mt, b - self.h + mb)
         return min_x, min_y, max_x, max_y
 
     def place_on_desktop(self, initial=False):
@@ -848,11 +853,11 @@ class Pet:
             ax, ay, aw, ah = _workarea(_screen_at(x + self.w // 2, y + self.h // 2))
         else:
             ax, ay, aw, ah = _workarea(QGuiApplication.primaryScreen())
-            x, y = ax + aw - self.w - self.home_off_right(), ay + ah - self.h
+            x, y = ax + aw - self.w - self.home_off_right(), ay + ah - self.h + self.body_margins()[3]
         if not isinstance(d, dict) or "x" not in d or "y" not in d or self.known_body_margins():   # 存下的位置：本体范围未知时先原样摆，网页报来后由 desktop_place 夹
-            ml, mt, mr = self.body_margins()
+            ml, mt, mr, mb = self.body_margins()
             x = _clamp(x, ax - ml, ax + aw - self.w + mr)
-            y = _clamp(y, ay - mt, ay + ah - self.h)
+            y = _clamp(y, ay - mt, ay + ah - self.h + mb)
         if initial:
             self.x, self.y = x, y
             self.shown = True
