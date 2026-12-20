@@ -54,7 +54,7 @@ assert.ok(idle.delay(idle.normalize({idleFrequency:'lively'}), .5) < idle.delay(
 (async () => {
   const source = stripTypeScriptTypes(fs.readFileSync(require('path').join(__dirname,'../plugin/hooks/register.ts'),'utf8'));
   const { register } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-  const handlers = {}; register((name, fn) => { handlers[name] = fn; });
+  const handlers = {}; register((name, ...rest) => { handlers[name] = rest.at(-1); });
   const files = new Map(); let sid = 'session-a', seenWrites = 0;
   const engine = { env: { get: async key => key === 'USERPROFILE' ? 'TEST-HOME' : undefined },
     fs: { exists: async () => false, read: async p => { if (!files.has(p)) throw Error('missing'); return files.get(p); },
@@ -65,6 +65,7 @@ assert.ok(idle.delay(idle.normalize({idleFrequency:'lively'}), .5) < idle.delay(
   await send('session.start',{});
   await send('turn.complete',{ reason:'aborted' }); assert.equal(events().length,0);
   await send('session.compact',{ trigger:'manual' }); assert.equal(events().length,0);
+  await send('command.run',{ command:'compact', args:'' }); assert.equal(events().length,0);
   await send('turn.complete',{ reason:'answer' }); assert.equal(events().at(-1).kind,'complete');
   await send('classic.Notification',{ notification_type:'permission_prompt' }); assert.equal(events().at(-1).kind,'waiting');
   await send('tool.call',{ tool:'AskUserQuestion' }); assert.equal(events().at(-1).kind,'waiting');
