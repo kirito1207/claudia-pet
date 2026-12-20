@@ -2,6 +2,7 @@
 #
 #   pwsh -NoProfile -File scripts\build.ps1
 # -Out names a dedicated child of build or dist; an existing one is replaced only if it is a claudia-pet build.
+# -MotionTests builds and runs the native test runner instead of the pet; without an explicit -Out it lands in build\native-tests, so dist\claudia-pet keeps the installable pet.
 #
 # Needs only PowerShell 7: it compiles the C# sources with the Roslyn compiler that ships inside PowerShell,
 # against the .NET Framework 4.8 that ships with Windows. No .NET SDK, no Visual Studio.
@@ -13,6 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($MotionTests -and -not $PSBoundParameters.ContainsKey('Out')) { $Out = Join-Path $root 'build\native-tests' }
 $Out = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Out, $PWD.ProviderPath))
 $outputParent = [IO.Path]::GetDirectoryName($Out)
 $outputMarker = '.claudia-pet-build-output'

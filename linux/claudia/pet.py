@@ -857,7 +857,7 @@ class Pet:
         return min_x, min_y, max_x, max_y
 
     def replace_for_feet_gap(self, old_b):
-        """网页报来的脚底空位变了（名牌、额度开关，文字大小）：站在旧地板上的她落到新地板，别处的只按新地板夹；
+        """网页报来的脚底空位变了（名牌、额度开关，文字大小，额度行数）：站在旧地板上的她落到新地板，别处的只按新地板夹；
         位置是存下的离右下角多远，不跟着改的话下次 Claude 窗口一动她又跳回旧的高度。横向不动。没在摆着（藏着、拖着、飞着）或本体范围未知时不管"""
         if self.dragging or self.flying or self.window is None or not self.shown or not self.known_body_margins():
             return
