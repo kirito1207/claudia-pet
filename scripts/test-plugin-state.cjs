@@ -1,6 +1,7 @@
 // Loads plugin/hooks/register.ts (or the file given as argv[2]) with a fake engine `$` and checks the poses it writes:
 // a subagent whose tool runs past 120 s still counts as working, and the engine's agent list decides when there is one;
-// a session waiting on the person raises her hand with one notice, and she goes back to what she was doing.
+// a session waiting on the person raises her hand with one notice, and she goes back to what she was doing;
+// /compact shows its pose once, whichever event reports it, and always ends.
 // Harness taken from sov1n14's test of the same name in PR #12.
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -121,6 +122,24 @@ Date.now = () => clock;
   await send('turn.complete', { agentId: 'sub' });
   await state('waiting', 'input needed'); await state('idle'); assert.equal(main().pose, 'idle');
 
+  // ---- /compact: compact while it runs, happy after; the auto one goes back to thinking ----
+  const poses = [];   // every pose written to claude-state.json
+  const plainWrite = $.fs.write;
+  $.fs.write = async (p, s) => { if (p.endsWith('claude-state.json')) poses.push(JSON.parse(s).pose); return plainWrite(p, s); };
+  const during = async (name, e, inner = async e => e) => { poses.length = 0; await send(name, e, inner); return poses.join(' '); };
+  await send('session.start', {});
+  assert.equal(await during('command.run', { command: 'compact', args: '' }), 'compact happy');
+  assert.equal(await during('command.run', { command: 'compact', args: '' }, async e => { await handlers['session.compact']($, { trigger: 'manual' }, async e => e); return e; }), 'compact happy', 'played twice when both events come');
+  assert.equal(await during('session.compact', { trigger: 'manual' }), 'compact happy', 'session.compact alone no longer shows it');
+  assert.equal(await during('session.compact', { trigger: 'auto' }), 'compact thinking');
+  assert.equal(await during('session.compact', { trigger: 'auto', agentId: 'sub' }), '');
+  assert.equal(await during('session.compact', { trigger: 'precompute' }), '');
+  await assert.rejects(handlers['command.run']($, { command: 'compact', args: '' }, async () => { throw Error('compact failed'); }), /compact failed/);
+  await flush(); assert.equal(main().pose, 'happy', 'a failed /compact left her compacting');
+  // the engine may raise prompt.submit for it as well: must not count as a running turn
+  assert.equal(await during('prompt.submit', { command: { name: 'compact', args: '' } }), '');
+  await send('tool.call', { tool: 'Grep', agentId: 'sub' }); assert.equal(main().pose, 'delegating', '/compact left the main turn busy');
+
   Date.now = realNow;
-  console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent; a waiting session raises her hand once and goes back after the answer');
+  console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent; a waiting session raises her hand once and goes back after the answer; /compact shows once and always ends');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });

@@ -128,6 +128,7 @@ type Mirror = {
   last: Shown                      // 这个会话最近一次写的动作
   asked?: Shown                    // 因为在等你而举手时，举手之前的动作；写了别的动作就清掉
   mainBusy: boolean                // 主对话这一轮还在干活
+  compacting: boolean              // 手动 /compact 正在压（command.run 那条路在演）
   subagents: Map<string, number>   // agentId → 最后一次动静（秒）
   running: Map<string, number>     // agentId → 还没返回的工具调用数
 }
@@ -171,16 +172,26 @@ async function ask($: EngineInterface, m: Mirror): Promise<void> {
   await notify($, 'waiting')
 }
 
+// 压缩上下文：压的时候演「整理记忆」。手动的压完这一轮就结束了，自己收尾；自动的压完接着干活。压缩出错也要收尾
+async function compactPose<T>($: EngineInterface, m: Mirror, manual: boolean, run: () => Promise<T>): Promise<T> {
+  await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
+  try { return await run() } finally {
+    await put($, m, manual
+      ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
+      : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
+  }
+}
+
 export const register: Register = on => {
   let tools = 0
   // 子代理和主对话同时干活（2026-11-26 用户定）：派活以后主对话照常换动作（桌宠那边先播满派活的一圈）；
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机（桌宠先演派活的收尾）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
   // 没收到结束事件的子代理还在不在跑，见 liveSubagents
-  const m: Mirror = { last: { pose: 'idle', event: 'SessionStart', tool: '' }, mainBusy: false, subagents: new Map(), running: new Map() }
+  const m: Mirror = { last: { pose: 'idle', event: 'SessionStart', tool: '' }, mainBusy: false, compacting: false, subagents: new Map(), running: new Map() }
 
   on('session.start', async ($, e, next) => {
-    m.mainBusy = false; m.subagents.clear(); m.running.clear()
+    m.mainBusy = m.compacting = false; m.subagents.clear(); m.running.clear()
     void ensurePet($).catch(() => {})
     await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
     // 这次会话 Claude Code 一个认得的额度都没报（换成别的模型 / 别家接口时就是这样）：写一份空额度把旧数字清掉，
@@ -193,6 +204,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.command?.name === 'compact') return next(e)   // 动作由下面的 command.run 管；它后面没有 turn.complete，当成干活就一直收不了尾
     void ensurePet($).catch(() => {})
     tools = 0
     m.mainBusy = true
@@ -265,15 +277,15 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // 压缩上下文：只管主对话；手动 /compact 压完这一轮就结束了，得自己收尾
+  // 手动 /compact 认 command.run：有的环境里 session.compact 不会来（PR #12 作者实测）。两个都来时只演一次
+  on('command.run', { command: 'compact' }, async ($, e, next) => {
+    m.compacting = true
+    try { return await compactPose($, m, true, () => next(e)) } finally { m.compacting = false }
+  })
+  // 只管主对话
   on('session.compact', async ($, e, next) => {
-    const shown = (e.trigger === 'manual' || e.trigger === 'auto') && !e.agentId
-    if (shown) await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
-    const r = await next(e)
-    if (shown) await put($, m, e.trigger === 'manual'
-      ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
-      : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
-    return r
+    const shown = (e.trigger === 'manual' && !m.compacting || e.trigger === 'auto') && !e.agentId
+    return shown ? compactPose($, m, e.trigger === 'manual', () => next(e)) : next(e)
   })
 
   on('session.measure', async ($, e, next) => {
