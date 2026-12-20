@@ -27,6 +27,7 @@ namespace Claudia
         volatile bool terminalMode;      // 待在终端机窗口里（desktopMode 为假时才有意义）
         IntPtr terminalHwnd = IntPtr.Zero;   // 最后点过的终端机窗口（任何模式下都记）
         uint terminalPid;                    // 记下它时它所属的进程：窗口关了、句柄被别的窗口拿去用，进程号就对不上
+        bool terminalIsCode;                 // 记着的这个终端机是 VS Code：待在它里面时按「VS Code」设置（vscodeFollow）取范围，见 TargetRect
         /// <summary>现在跟的窗口：终端机窗口里是最后点过的终端机，不然是 Claude</summary>
         IntPtr FollowHwnd => terminalMode ? terminalHwnd : claudeHwnd;
         HashSet<uint> claudePids = new HashSet<uint>();
@@ -59,6 +60,7 @@ namespace Claudia
         void StartFollow()
         {
             Every(TimeSpan.FromMilliseconds(100), FollowTick);
+            TerminalArea.Changed = () => Post(() => { if (terminalMode && !desktopMode) FollowPlace(); });   // 后台线程量出了新的终端区域：照着重摆
             // 切换窗口时 Claude 被激活，系统会把它提到最上面、压住桌宠，等下一次 FollowTick（最多 0.1 秒）才摆回来：
             // 别的窗口盖过又移开、点回 Claude 时她会消失一下再出现（2026-11-07 用户说「窗口覆盖的时候会闪」，实测压在下面约 60 ms）。
             // 前台换了不一定马上提：Claude 是在激活之后才把自己提到最上面的（实测前台事件到时它还没动）。
@@ -244,6 +246,15 @@ namespace Claudia
             if (terminalMode) DropStaleTerminal();
             var h = FollowHwnd;
             if (h == IntPtr.Zero || !Native.IsWindowVisible(h) || FollowNative.IsIconic(h) || terminalMode && FullscreenNative.Cloaked(h)) return false;
+            if (!WindowFrame(h, out r)) return false;
+            // VS Code 只要终端机：范围换成窗口里终端区域的（后台线程量的缓存，见 TerminalArea）；终端区域不存在（面板收起、切到别的标签）就和窗口最小化一样藏起来
+            if (terminalMode && terminalIsCode && FollowNative.VsCodeMode() == "panel") return TerminalArea.TryGet(h, r, out r);
+            return true;
+        }
+
+        /// <summary>窗口的外框（不含系统画的阴影），物理像素</summary>
+        internal static bool WindowFrame(IntPtr h, out Native.RECT r)
+        {
             if (FollowNative.DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0) return r.Right > r.Left;
             return Native.GetWindowRect(h, out r) && r.Right > r.Left;
         }
@@ -265,8 +276,8 @@ namespace Claudia
         /// <summary>记着的终端机窗口已经不是原来那个了（关了，或者句柄被别的进程的窗口拿去用）就忘掉它：她藏起来，等你点终端机才出来</summary>
         void DropStaleTerminal()
         {
-            if (terminalHwnd == IntPtr.Zero || FollowNative.IsSameProcessWindow(terminalHwnd, terminalPid)) return;
-            terminalHwnd = IntPtr.Zero; terminalPid = 0;
+            if (terminalHwnd == IntPtr.Zero || FollowNative.IsSameProcessWindow(terminalHwnd, terminalPid) && !(terminalIsCode && FollowNative.VsCodeMode() == "off")) return;   // 「VS Code」改成「不算」后，记着的 VS Code 也忘掉
+            terminalHwnd = IntPtr.Zero; terminalPid = 0; terminalIsCode = false;
             if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
         }
 
@@ -274,8 +285,9 @@ namespace Claudia
         bool RememberTerminal(IntPtr front)
         {
             DropStaleTerminal();
-            var t = FollowNative.TerminalOf(front);
+            var t = FollowNative.TerminalOf(front, out var isCode);
             if (t == IntPtr.Zero) return false;
+            terminalIsCode = isCode;
             if (t != terminalHwnd)
             {
                 terminalHwnd = t; Native.GetWindowThreadProcessId(t, out terminalPid);
@@ -287,6 +299,7 @@ namespace Claudia
         /// <summary>前台换成了 front：任何模式下都记下最后点的终端机，只有终端机窗口里才搬</summary>
         void TrackTerminal(IntPtr front)
         {
+            TerminalArea.Wake();   // 前台换了：VS Code 里的焦点可能挪了，终端区域马上重量
             if (terminalMode) FollowTerminal(front); else RememberTerminal(front);
         }
 
@@ -548,13 +561,21 @@ namespace Claudia
                 return top != IntPtr.Zero && Native.IsWindowVisible(top) && GetWindowTextLength(top) != 0;
             }
             /// <summary>h 的顶层窗口是终端机就给出它，不是就 IntPtr.Zero。要看得见、有标题、不是工具窗口（同 FindClaudeMain：挡掉空白的阴影窗口和弹出的小窗）</summary>
-            public static IntPtr TerminalOf(IntPtr h)
+            public static IntPtr TerminalOf(IntPtr h) => TerminalOf(h, out _);
+            /// <summary>isCode：它是 VS Code。设置里「VS Code」选了「不算」时 VS Code 不是终端机</summary>
+            public static IntPtr TerminalOf(IntPtr h, out bool isCode)
             {
+                isCode = false;
                 var top = RootOf(h);
                 if (top == IntPtr.Zero || !Presented(top) || (Native.GetWindowLong(top, -20) & 0x80) != 0) return IntPtr.Zero;   // 0x80 = WS_EX_TOOLWINDOW
                 var exe = ExeOfWindow(top);
-                return exe != null && TerminalExes.Contains(exe) ? top : IntPtr.Zero;
+                if (exe == null || !TerminalExes.Contains(exe)) return IntPtr.Zero;
+                isCode = string.Equals(exe, "Code.exe", StringComparison.OrdinalIgnoreCase);
+                if (isCode && VsCodeMode() == "off") { isCode = false; return IntPtr.Zero; }
+                return top;
             }
+            /// <summary>设置里「VS Code」怎么算：panel 只要终端区域 / window 整个窗口 / off 不算终端机（测试里换成假的）</summary>
+            public static Func<string> VsCodeMode = () => Store.VsCodeFollow;
 
             static string PathOf(uint pid)
             {

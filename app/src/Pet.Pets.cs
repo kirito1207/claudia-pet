@@ -145,6 +145,7 @@ namespace Claudia
             else if (what == "show") { ApplyHidden(false); SetConcealed(false); }
             else if (what == "quit") Leave();
         }
+        string shownVsCodeFollow = Store.VsCodeFollow;
         /// <summary>共用设置（快捷键、通知、鼠标穿透、界面语言）重读一遍、照着来</summary>
         public void HubAppChanged()
         {
@@ -154,6 +155,11 @@ namespace Claudia
             settings?.Retitle();
             if (Host != null) Host.ForcePassThrough = concealed || ClickThrough;
             UpdateDeskLayer();   // 待在桌面上时的层级
+            if (shownVsCodeFollow != Store.VsCodeFollow)   // 「VS Code」换了算法：终端机窗口里的话马上按新的范围重摆（改成「不算」时记着的 VS Code 在 TargetRect 里被忘掉）
+            {
+                shownVsCodeFollow = Store.VsCodeFollow;
+                if (terminalMode && !desktopMode) { lastClaude = null; FollowPlace(); }
+            }
             if (isLeader) RegisterHideHotKey();
             PushSettings();
         }

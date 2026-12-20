@@ -144,6 +144,7 @@ namespace Claudia
             }
             else if (key == "hideHotkey" && (text == "p" || text == "h" || text == "off")) value = text;
             else if (key == "deskLayer" && (text == "top" || text == "yield" || text == "normal")) value = text;
+            else if (key == "vscodeFollow" && Array.IndexOf(VsCodeFollows, text) >= 0) value = text;
             else if (key == "language" && Loc.IsSetting(text)) value = text;
             else return false;
             var next = new Dictionary<string, object>(App) { [key] = value };
@@ -159,6 +160,9 @@ namespace Claudia
         public static readonly string[] PetModes = { "claude", "desktop", "terminal" };
         public static string NormalizeMode(string mode) => Array.IndexOf(PetModes, mode) >= 0 ? mode : "claude";
         public static Dictionary<string, object> Settings = new Dictionary<string, object>();
+        /// <summary>待在终端机窗口里时 VS Code 怎么算（共用设置 vscodeFollow）：panel 只要终端区域（默认）/ window 整个窗口 / off 不算终端机</summary>
+        public static readonly string[] VsCodeFollows = { "panel", "window", "off" };
+        public static string VsCodeFollow => App.TryGetValue("vscodeFollow", out var v) && v is string s && Array.IndexOf(VsCodeFollows, s) >= 0 ? s : "panel";
         static string SettingsFile => Path.Combine(PetDir, "settings.json");
         public static void LoadSettings()
         {

@@ -84,7 +84,7 @@ $refPaths = @(
     "$fw\System.IO.Compression.FileSystem.dll", "$fw\Microsoft.CSharp.dll", "$fw\System.Runtime.dll",
     "$fw\System.Xml.dll", "$fw\System.Xml.Linq.dll", "$fw\System.Data.dll",
     "$wpf\PresentationCore.dll", "$wpf\PresentationFramework.dll", "$wpf\WindowsBase.dll",
-    "$wpf\UIAutomationProvider.dll", "$wpf\UIAutomationTypes.dll",
+    "$wpf\UIAutomationClient.dll", "$wpf\UIAutomationProvider.dll", "$wpf\UIAutomationTypes.dll",
     (Join-Path $wv2Lib 'Microsoft.Web.WebView2.Core.dll'), (Join-Path $wv2Lib 'Microsoft.Web.WebView2.Wpf.dll'), (Join-Path $wv2Lib 'Microsoft.Web.WebView2.WinForms.dll')
 )
 if (Test-Path "$fw\netstandard.dll") { $refPaths += "$fw\netstandard.dll" }
