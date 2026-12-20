@@ -33,10 +33,10 @@ Write-Host "installed to $dst"
 
 $exe = Join-Path $dst 'claudia-pet.exe'
 if ($Connect) {
-    $p = Start-Process -FilePath $exe -ArgumentList '--connect', 'all' -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath $exe -ArgumentList '--connect', 'all' -WorkingDirectory $env:USERPROFILE -WindowStyle Hidden -PassThru -Wait
     $log = Join-Path $env:USERPROFILE '.claudia\windows.log'
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 2 -Encoding UTF8 }
     if ($p.ExitCode -ne 0) { throw "claudia-pet was copied to $dst, but Claude integration did not complete (exit $($p.ExitCode))." }
 }
-Start-Process -FilePath $exe
+Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE
 Write-Host 'claudia-pet started. Open Claude and she will sit in its window.'
