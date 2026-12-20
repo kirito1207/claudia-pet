@@ -121,7 +121,7 @@ namespace Claudia
             Console.WriteLine("PASS: desk position survives startup before the body is reported, and an off-screen one is pulled back by the body");
         }
         // With the nameplate and the quota both hidden the page reports feetGap (feet to canvas bottom), and the feet may go down to the area's bottom edge:
-        // ClampToArea, the drag/throw floor (MotionGeometry maxY) and the default desk spot use it. With either shown the page reports 0 and the window bottom is the floor.
+        // ClampToArea, the drag/throw floor (MotionGeometry maxY) and the default desk spot use it. With either shown the page reports the space below the lowest visible label, re-sent when a label is toggled, the text size changes or the quota row count changes.
         public static void TestFeetOnBottom()
         {
             if (!FollowNative.WorkAreaAt(0, 0, out var area, primary: true)) throw new Exception("No primary work area");

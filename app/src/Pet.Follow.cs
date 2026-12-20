@@ -457,7 +457,7 @@ namespace Claudia
         /// <summary>窗口左上角能到的最低的 y：脚底最低到 a 的底边（mb = 脚底到窗口底边的空位）</summary>
         static int FeetFloor(Native.RECT a, int h, int mt, int mb) => Math.Max(a.Top - mt, a.Bottom - h + mb);
 
-        /// <summary>网页报来的脚底空位变了（名牌、额度开关，文字大小）：站在旧地板上的她落到新地板，别处的只按新地板夹；
+        /// <summary>网页报来的脚底空位变了（名牌、额度开关，文字大小，额度行数）：站在旧地板上的她落到新地板，别处的只按新地板夹；
         /// 位置是存下的离右下角多远，不跟着改的话下次 Claude 窗口一动她又跳回旧的高度。横向不动。没在摆着（藏着、拖着、飞着）或本体范围未知时不管</summary>
         void ReplaceForFeetGap(int oldB)
         {
