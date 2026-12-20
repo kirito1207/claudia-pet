@@ -671,6 +671,21 @@ function hitRects() {
   }
   return out
 }
+// 脚底到画布底边多远（画布像素）：窗口底下留给名牌、额度的底栏里没被文字占用的那段，外壳让脚往下贴（Pet.Follow.cs 的 ClampToArea）。
+// 量的是画布底边到最低的那个看得见的东西：名牌、额度都不显示时是人物脚底；显示时是最下面那行文字，再扣掉点击区域往外留的 4 像素，文字和它的点击区域都不超出窗口。
+// 额度行数一变，空位跟着变。人物用布局尺寸量（不含 CSS 变形、Q 弹），不然脚抬一下报的数跟着跳；名牌、额度不受变形影响，直接量包围盒
+function feetGap() {
+  const body = $('body'), stage = $('stage'), foot = $('foot')
+  const footBottom = toCanvas(foot.getBoundingClientRect()).top + foot.offsetHeight
+  for (const el of [$('quota'), $('caption')]) {
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue
+    const r = toCanvas(el.getBoundingClientRect())
+    if (r.height < 1) continue
+    return Math.max(0, Math.round(footBottom - r.top - r.height - 4))
+  }
+  return Math.max(0, Math.round(stage.offsetHeight - body.offsetTop - body.offsetHeight + foot.offsetHeight))
+}
 function scheduleHitRects() {
   if (hitFrame || !window.chrome?.webview) return
   clearTimeout(hitAnimationTimer)
@@ -680,10 +695,10 @@ function scheduleHitRects() {
     // 往外滑走的时候（退出的 leaving、「再见」动作的 m-dash）不报新位置：外壳按点击区域算人物本体、把她夹在工作区里，
     // 滑到边上会被当成出界拉回来，靠边退出时一卡一卡的（2026-11-26 用户反馈）。滑走时也不需要点到她；类名去掉后照常报
     if ($('stage').classList.contains('leaving') || $('body').classList.contains('m-dash')) return
-    const rects = hitRects(), key = JSON.stringify(rects)
+    const rects = hitRects(), gap = feetGap(), key = JSON.stringify([rects, gap])
     if (key !== lastHitRects) {
       lastHitRects = key
-      window.chrome.webview.postMessage({ hitRects: rects })
+      window.chrome.webview.postMessage({ hitRects: rects, feetGap: gap })
     }
     // CSS 变形和 Q 弹不改变布局尺寸，沿用原来的采样间隔，但只在动画期间由网页自己量。
     if (hitTransformElements.some(el => el.getAnimations().some(a => a.pending || a.playState === 'running' || bodyAnimations.has(a))))
@@ -695,6 +710,8 @@ const hitClasses = new MutationObserver(scheduleHitRects)
 for (const el of hitElements) hitResize.observe(el)
 for (const el of new Set([...hitElements, ...hitTransformElements, document.documentElement]))
   hitClasses.observe(el, { attributes: true, attributeFilter: ['class'] })
+// 名牌换字（空的名牌看不见、不算）、额度换内容时也重量：点击区域和脚下空位都跟着文字走
+for (const el of [$('caption'), $('quota')]) hitClasses.observe(el, { childList: true, characterData: true, subtree: true })
 addEventListener('resize', scheduleHitRects)
 // 手动退出前的告别：这句话钉住，退出前不让别的台词或清空盖掉
 let farewellLine = null

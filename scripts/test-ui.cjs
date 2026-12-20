@@ -10,6 +10,7 @@ const I18n = require('../web/i18n.js');
 I18n.use('zh-CN');
 const T = I18n.t;   // expectations come from web/i18n/zh-CN.json, not from literals
 const Appearance = require('../web/appearance.js');
+const TextSize = require('../web/text-size.js');
 // 外观设置的默认值和校验（web/appearance.js）：缺项、不合法的项补成默认，合法的原样留下
 assert.deepEqual(Appearance.resolve(undefined), Appearance.DEFAULTS);
 assert.deepEqual(Appearance.resolve({ bubbleBg: '#A0B0C0', bubbleBgOpacity: 0, other: 1 }), { ...Appearance.DEFAULTS, bubbleBg: '#A0B0C0', bubbleBgOpacity: 0 });
@@ -192,6 +193,79 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
     assert.equal(await page.evaluate(() => messages.filter(m => m.hitRects).length), updates, 'unchanged hit regions were resent');
     await page.evaluate(() => setShowName(true));
     await page.waitForFunction(() => messages.at(-1)?.hitRects?.length === 3);
+    // 脚底到画布底边（feetGap）：名牌和额度都关着时报「脚到底边」那段空位；开着时报画布底边到最下面那行文字（减点击区域外留的 4 像素）的空位，跟着实际内容走；开关、文字大小、额度行数一变马上重报。
+    // 都关着时这段空位 = 底栏最小高度 62 × max(1, k) + 人物框下面的 9.4（舞台 241 × (1 - 21.1% - 75%)），这里先用 k = 1.4：87 + 9.4 ≈ 96
+    const feetPage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await feetPage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await feetPage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      const feet = () => feetPage.evaluate(() => messages.at(-1)?.feetGap);
+      const feetIs = (test, why) => feetPage.waitForFunction(`(() => { const g = messages.at(-1)?.feetGap; return ${test} })()`, null, { timeout: 4000 }).catch(async () => { throw new Error(`${why}: last feetGap ${JSON.stringify(await feet())}`) });
+      // 独立量：画布底边 - 最下面那个看得见的名牌或额度的底边 - 4（不到 0 按 0）；都看不见时 null
+      const labelGap = () => feetPage.evaluate(() => {
+        const vis = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().height >= 1 };
+        const el = [$('quota'), $('caption')].find(vis);
+        return el ? innerHeight - el.getBoundingClientRect().bottom - 4 : null;
+      });
+      const feetMatchesLabels = async why => {
+        const want = Math.max(0, await labelGap() ?? NaN);   // 文字已经贴到底边（底栏被撑满）时报 0
+        assert.ok(!Number.isNaN(want), `${why}: a label must be visible`);
+        await feetIs(`Math.abs(g - ${want}) <= 1.5`, `${why}: expected about ${want.toFixed(1)}`);
+        return want;
+      };
+      const layout = TextSize.layout(1, TextSize.effectiveText(1, 1.4, false));   // k 1.4, 380 x 410
+      await feetPage.setViewportSize({ width: layout.w, height: layout.h });
+      await feetPage.evaluate(([info, textSize, linked]) => {
+        init({ characters: { claude: info } }); setCharacter('claude', true); setSizes(1, textSize, linked);
+        setShowName(false); setQuotaStyle('off');
+      }, [info, 1.4, false]);
+      await feetPage.waitForFunction(() => charId === 'claude');
+      await feetIs('g >= 95 && g <= 98', 'nameplate and quota hidden at text 140% must report the 87 + 9.4 px under the feet');
+      // 独立量一遍：画布高 - #body 底边（页面静止时量，Q 弹、呼吸会让包围盒有几像素的偏差）
+      const measured = await feetPage.evaluate(() => { const b = $('body').getBoundingClientRect(); return innerHeight - b.bottom });
+      assert.ok(Math.abs(measured - await feet()) <= 3, `feetGap ${await feet()} must match the measured feet-to-bottom ${measured}`);
+      await feetPage.evaluate(() => setShowName(true));
+      await feetPage.evaluate(() => setName('claude', 'Claudia'));
+      const nameOnly = await feetMatchesLabels('a shown nameplate alone must leave only its own height under the feet');
+      await feetPage.evaluate(() => setShowName(false));
+      await feetIs('g >= 95 && g <= 98', 'hiding the nameplate again must report the gap again');
+      await feetPage.evaluate(() => setQuotaStyle('text'));
+      await feetIs('g >= 95 && g <= 98', 'a text quota with no data shows nothing and must keep the feet-to-bottom gap');
+      await feetPage.evaluate(() => setQuota('claude', { lines: ['额度一行'] }));
+      const oneRow = await feetMatchesLabels('a one-row text quota alone must leave only its own height under the feet');
+      await feetPage.evaluate(() => setQuota('claude', { lines: ['额度第一行', '额度第二行', '额度第三行', '额度第四行'] }));
+      const fourRows = await feetMatchesLabels('a four-row text quota must be re-reported with a smaller gap');
+      assert.ok(fourRows < oneRow - 20, `four quota rows (${fourRows}) must leave less room than one row (${oneRow})`);
+      await feetPage.evaluate(() => setQuotaStyle('bars'));
+      await feetMatchesLabels('a quota shown as bars must follow its own height');
+      await feetPage.evaluate(() => setShowName(true));
+      const both = await feetMatchesLabels('nameplate and quota both shown must leave only the text height under the feet');
+      assert.ok(both < nameOnly, `both labels (${both}) must leave less room than the nameplate alone (${nameOnly})`);
+      await feetPage.evaluate(() => { setShowName(false); setQuotaStyle('off'); });
+      await feetIs('g >= 95 && g <= 98', 'turning both labels off must report the gap again');
+      // 文字大小变了（k 变小，底栏回到最小 62）：空位跟着重报 = 62 + 9.4。窗口还没跟着变（网页比画布大，refit 等比放大）时报的仍是画布像素；窗口再跟上也一样
+      const small = TextSize.layout(1, TextSize.effectiveText(1, 0.6, false));
+      await feetPage.evaluate(() => setSizes(1, 0.6, false));
+      await feetIs('g >= 70 && g <= 73', 'a smaller text size must report its own gap (62 + 9.4) before the window follows');
+      await feetPage.setViewportSize({ width: small.w, height: small.h });
+      await feetPage.waitForTimeout(300);
+      await feetIs('g >= 70 && g <= 73', 'the gap must stay the same once the window has the new size');
+    } finally { await feetPage.close(); }
+    // 名牌、额度都没有内容（没有角色）时文字大小一变，点击区域不变，只有空位变：也要重报
+    const barePage = await browser.newPage({ locale: 'zh-CN' });
+    try {
+      await barePage.addInitScript(() => { window.messages = []; window.chrome = { webview: { postMessage: m => window.messages.push(m) } }; });
+      await barePage.goto(pathToFileURL(path.join(root, 'web/index.html')).href);
+      await barePage.setViewportSize({ width: 380, height: 410 });
+      await barePage.evaluate(() => { setSizes(1, 1.4, false); setMotionActive(true); setShowName(false); setQuotaStyle('off'); });
+      await barePage.waitForFunction(() => messages.at(-1)?.feetGap > 0);
+      await barePage.waitForTimeout(400);
+      await barePage.evaluate(() => { messages.length = 0; setSizes(1, 0.6, false); });
+      await barePage.waitForFunction(() => messages.length > 0);
+      await barePage.waitForTimeout(400);
+      const bare = await barePage.evaluate(() => messages.map(m => m.feetGap));
+      assert.ok(bare.length === 1 && bare[0] >= 70 && bare[0] <= 73, `a change of the gap alone (hit regions the same) must still be reported once, got ${JSON.stringify(bare)}`);
+    } finally { await barePage.close(); }
     const before = await page.locator('#quota').boundingBox();
     await page.evaluate(() => { setBehavior({ squashAmount: .25 }); landingImpact(1400) });
     await page.waitForTimeout(65);

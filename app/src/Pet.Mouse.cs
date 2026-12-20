@@ -22,6 +22,15 @@ namespace Claudia
             Host.SetHitRects(HitRectsToWindow(hitRects, zoom));
             appliedHitRects = hitRects; appliedHitWidth = width;
         }
+        /// <summary>网页的 hitRects 消息：能点到的区域，加脚底到画布底边多远（feetGap，缺省按 0：脚下的空位留着）</summary>
+        void AcceptHitReport(object[] regions, Dictionary<string, object> m)
+        {
+            var reported = hitRects != null; var oldB = BodyMargins().b;
+            hitRects = regions;
+            feetGap = m.TryGetValue("feetGap", out var g) && double.TryParse(Convert.ToString(g, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 0;
+            UpdateHitRects();
+            if (reported && BodyMargins().b != oldB) ReplaceForFeetGap(oldB);   // 第一次报来是启动摆位，不算开关变了
+        }
         static IEnumerable<System.Drawing.Rectangle> HitRectsToWindow(object[] rects, double zoom) =>
             rects.OfType<object[]>().Where(r => r.Length == 4).Select(r => new System.Drawing.Rectangle(
                 (int)Math.Floor(Convert.ToDouble(r[0]) * zoom), (int)Math.Floor(Convert.ToDouble(r[1]) * zoom),
