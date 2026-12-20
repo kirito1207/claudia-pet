@@ -14,7 +14,7 @@ namespace Claudia
         // 位置按「离 Claude 窗口右下角多远」记：Claude 窗口挪动、改大小，她跟着走；拖到窗口外松手会被推回窗口里。
         // 找 Claude 主窗口时只认有标题的 Chrome_WidgetWin_1：Process.MainWindowHandle 有时会拿到 Claude 留下的空白阴影窗口（SysShadow）。
         // 「终端机窗口里」（mode = "terminal"）照同一套摆法，只是跟的窗口换成最后点过的终端机（常见终端机和 VS Code，见 FollowNative.TerminalExes）：
-        // 点哪个终端机就搬进哪个；终端机按「最近点过」排成一队（terminals，新的在前，窗口关了就从队里去掉）；启动时、切进终端机窗口里时队是空的（前台不是终端机），就按这一刻开着的终端机从上到下的窗口顺序排进去（SeedTerminals），她马上进最上面看得见的那个：
+        // 点哪个终端机就搬进哪个；终端机按「最近点过」排成一队（terminals，新的在前，窗口关了就从队里去掉）；启动时、切进终端机窗口里时，前台是终端机就先排队头，再把其余这一刻开着的终端机从上到下的窗口顺序接在后面（SeedTerminals），她马上进队里第一个看得见的（前台不是终端机时就是最上面看得见的那个）：
         // 她待的那个看不见了（关了、最小化、在别的虚拟桌面、VS Code 的终端面板收起或切到别的标签），就退到队里下一个看得见的；队里一个看得见的都没有（或一个终端机都没开），才像 Claude 最小化时一样藏起来；
         // 更近点过的那个自己又看得见了（还原、面板重新打开）不会自己跳回去，要等你再点它（点的时候它就是前台）；
         // 「最近点过的终端机」在任何模式下都记（前台换了就看一眼），从别的模式切进来也是搬进真正最后点的那个；记着的窗口每次用之前先核对还是不是原来那个（见 DropStaleTerminal）；
@@ -329,8 +329,8 @@ namespace Claudia
             if (next != null) SetCurrentTerminal(next);
         }
 
-        /// <summary>队是空的：把这一刻开着的终端机按窗口从上到下的顺序排进队里（最上面的在队头）；跟哪个由随后的 ResolveTerminal 挑：最上面看得见的那个，都看不见就藏起来（有一个看得见了自己会出来）。
-        /// 分类和点终端机时走同一条路（TerminalOf：VS Code 选「不算」时不收）。只在启动、切进终端机窗口里时枚举一次，不在每个 tick 里做</summary>
+        /// <summary>把这一刻开着的终端机按窗口从上到下的顺序接在队尾（队里已有的不动、不重复）；跟哪个由随后的 ResolveTerminal 挑：队头看得见就是它，不然队里下一个看得见的，都看不见就藏起来（有一个看得见了自己会出来）。
+        /// 分类和点终端机时走同一条路（TerminalOf：VS Code 选「不算」时不收）。只在启动、切进终端机窗口里时枚举一次（每次 PlaceHome 一次），不在每个 tick 里做</summary>
         void SeedTerminals()
         {
             foreach (var h in FollowNative.TopLevelWindows())
@@ -456,10 +456,12 @@ namespace Claudia
         }
 
         /// <summary>启动时、换了地方时：先把这一刻的前台终端机记下来（前台通知只在换的时候来，启动前点的终端机它没见过）；
-        /// 终端机窗口里前台不是终端机、队又是空的（刚启动、设置窗口在前台），就按开着的终端机排队（SeedTerminals），不然要等你点一下终端机她才出来</summary>
+        /// 终端机窗口里再把其余开着的终端机按窗口从上到下的顺序接在队尾（SeedTerminals）：前台终端机留在队头，队里已有的不动。
+        /// 前台那个这一刻待不了（VS Code 终端面板收起、最小化）时 ResolveTerminal 就退到队里下一个看得见的，不然要等你点一下别的终端机她才出来</summary>
         void PlaceHome()
         {
-            if (!RememberTerminal(FollowNative.ForegroundWindow()) && terminalMode && terminals.Count == 0) SeedTerminals();
+            RememberTerminal(FollowNative.ForegroundWindow());
+            if (terminalMode) SeedTerminals();
             if (desktopMode) PlaceOnDesktop(); else PlaceInTarget();
         }
 

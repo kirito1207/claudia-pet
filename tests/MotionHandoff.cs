@@ -823,8 +823,8 @@ namespace Claudia
             }
             Console.WriteLine("PASS: a terminal that is closed, minimized or (VS Code) has no terminal area hands the pet to the next available most-recently-used terminal, the pet hides only when none is available, and a terminal that becomes available again takes it back only when it is focused or in front");
         }
-        // A pet that starts in terminal mode (or enters it) while no terminal is in front has an empty queue: it fills it once from the terminals that are open, top of the Z-order first,
-        // with the same classification as a focus switch (VS Code setting included), so the pet goes to the topmost available one at once and hides only when no terminal is open.
+        // A pet that starts in terminal mode (or enters it) remembers the terminal in front (if any) as the queue head, then appends the other open terminals once, top of the Z-order first (entries already queued stay put),
+        // with the same classification as a focus switch (VS Code setting included), so the pet goes to the first available one at once and hides only when none is available (a front VS Code with no terminal area included).
         public static void TestTerminalSeed()
         {
             const int windowWidth = 931, windowHeight = 611, termWidth = 900, termHeight = 700;
@@ -908,11 +908,14 @@ namespace Claudia
                 pet2.FollowPlace();
                 Check(In(pet2, low), "A seeded terminal that became available took the pet without a focus");
 
-                // a terminal in front is the plain case: it alone is remembered, nothing is seeded
+                // a terminal in front stays the head of the queue, the other open terminals follow it in Z-order (top is above low, yet low is in front)
                 front = low.Handle;
                 var pet3 = Create();
                 pet3.PlaceHome();
-                Check(In(pet3, low) && pet3.terminals.Count == 1, "The pet seeded the queue although a terminal was in front");
+                Check(In(pet3, low) && pet3.terminals.Count == 2 && pet3.terminals[0].Hwnd == low.Handle && pet3.terminals[1].Hwnd == top.Handle, "A terminal in front was not the queue head with the other open terminals appended after it");
+                var inFront = exeCalls;
+                for (var i = 0; i < 3; i++) { pet3.ResolveTerminal(); pet3.FollowPlace(); }
+                Check(exeCalls == inFront && pet3.terminals.Count == 2, "A queue seeded behind a terminal in front was searched again on every tick");
                 front = IntPtr.Zero;
 
                 // entering terminal mode with an empty queue seeds it too
@@ -947,6 +950,25 @@ namespace Claudia
                 var pet8 = Create();
                 pet8.PlaceHome();
                 Check(In(pet8, code), "The pet did not enter the VS Code terminal area when seeding");
+                CloseAll();
+
+                // VS Code in front in panel mode with no measured terminal area (panel closed): remembering it must not skip the seed, the pet enters the other terminal at once
+                var other = Fake("other", "wezterm-gui.exe", 100, 50);
+                var code2 = Fake("code2", "Code.exe", 400, 150);
+                Check(Above(code2, other), "The second fake Code window is not above the other terminal");
+                Check(Pet.WindowFrame(code2.Handle, out var frame2), "The second fake Code window has no frame");
+                fakeArea = null;
+                TerminalArea.MeasureNow(code2.Handle);
+                front = code2.Handle;
+                var pet9 = Create();
+                pet9.PlaceHome();
+                Check(In(pet9, other) && pet9.terminals.Count == 2 && pet9.terminals[0].Hwnd == code2.Handle && pet9.terminals[0].IsCode && pet9.terminals[1].Hwnd == other.Handle,
+                    "A VS Code window in front with no terminal area left the pet hidden instead of entering the other terminal (queue [Code, other])");
+                fakeArea = (frame2.Left + 20, frame2.Bottom - 300, frame2.Right - 20, frame2.Bottom - 10);
+                TerminalArea.MeasureNow(code2.Handle);
+                pet9.ResolveTerminal(); pet9.FollowPlace();
+                Check(In(pet9, code2) && pet9.terminals[0].Hwnd == code2.Handle && pet9.terminals.Count == 2, "VS Code in front did not take the pet back once its terminal area was measured");
+                front = IntPtr.Zero;
             }
             finally
             {
@@ -956,7 +978,7 @@ namespace Claudia
                 Store.Settings = oldSettings;
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
-            Console.WriteLine("PASS: a pet that starts or enters terminal mode with no terminal in front seeds its queue once from the open terminals (topmost first, same VS Code rules), enters the topmost available one at once and hides only when none is open");
+            Console.WriteLine("PASS: a pet that starts or enters terminal mode keeps the terminal in front as the queue head and appends the other open terminals once (topmost first, same VS Code rules), enters the first available one at once (a front VS Code with no terminal area hands over to the other terminal and takes the pet back when its area is measured) and hides only when none is available");
         }
         // The pet reads the foreground window itself every tick (a new terminal window is foreground before it is visible and clicking it fires no event),
         // and a mouse-capture end on the followed window starts the layer guard (clicking its title bar raises it above the pet with no foreground event).
