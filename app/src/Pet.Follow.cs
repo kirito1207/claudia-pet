@@ -14,8 +14,10 @@ namespace Claudia
         // 位置按「离 Claude 窗口右下角多远」记：Claude 窗口挪动、改大小，她跟着走；拖到窗口外松手会被推回窗口里。
         // 找 Claude 主窗口时只认有标题的 Chrome_WidgetWin_1：Process.MainWindowHandle 有时会拿到 Claude 留下的空白阴影窗口（SysShadow）。
         // 「终端机窗口里」（mode = "terminal"）照同一套摆法，只是跟的窗口换成最后点过的终端机（常见终端机和 VS Code，见 FollowNative.TerminalExes）：
-        // 点哪个终端机就搬进哪个；最后点的那个关了、最小化、在别的虚拟桌面、或者一个都没点过，就像 Claude 最小化时一样藏起来；
-        // 「最后点过的终端机」在任何模式下都记（前台换了就看一眼），从别的模式切进来也是搬进真正最后点的那个；记着的窗口每次用之前先核对还是不是原来那个（见 DropStaleTerminal）；
+        // 点哪个终端机就搬进哪个；终端机按「最近点过」排成一队（terminals，新的在前，窗口关了就从队里去掉）：
+        // 她待的那个看不见了（关了、最小化、在别的虚拟桌面、VS Code 的终端面板收起或切到别的标签），就退到队里下一个看得见的；队里一个看得见的都没有（或一个都没点过），才像 Claude 最小化时一样藏起来；
+        // 更近点过的那个自己又看得见了（还原、面板重新打开）不会自己跳回去，要等你再点它（点的时候它就是前台）；
+        // 「最近点过的终端机」在任何模式下都记（前台换了就看一眼），从别的模式切进来也是搬进真正最后点的那个；记着的窗口每次用之前先核对还是不是原来那个（见 DropStaleTerminal）；
         // 不看 Claude 在不在，Claude 没开也不退出。所有终端机共用一组离右下角的距离，单独记在 settings 的 followTerminal，和 follow 分开。
         // 下面注释和 shownInClaude、lastClaude、PlaceAbove 的 claude 参数说的「Claude 窗口」，终端机窗口里时指最后点过的终端机
         const int DefaultOffRight = 40, DefaultOffBottom = 100;
@@ -25,9 +27,12 @@ namespace Claudia
         bool shownInClaude, dragging;
         IntPtr claudeHwnd = IntPtr.Zero;
         volatile bool terminalMode;      // 待在终端机窗口里（desktopMode 为假时才有意义）
-        IntPtr terminalHwnd = IntPtr.Zero;   // 最后点过的终端机窗口（任何模式下都记）
+        IntPtr terminalHwnd = IntPtr.Zero;   // 现在跟的终端机窗口：刚点过的那个，或它看不见时退到的队里下一个（任何模式下都记）；队里一个都没有就是 Zero
         uint terminalPid;                    // 记下它时它所属的进程：窗口关了、句柄被别的窗口拿去用，进程号就对不上
         bool terminalIsCode;                 // 记着的这个终端机是 VS Code：待在它里面时按「VS Code」设置（vscodeFollow）取范围，见 TargetRect
+        /// <summary>点过的终端机里的一项：窗口、记下它时所属的进程、是不是 VS Code</summary>
+        sealed class TermEntry { public IntPtr Hwnd; public uint Pid; public bool IsCode; }
+        readonly List<TermEntry> terminals = new List<TermEntry>();   // 最近点过的终端机，新的在前，每个窗口一项
         /// <summary>现在跟的窗口：终端机窗口里是最后点过的终端机，不然是 Claude</summary>
         IntPtr FollowHwnd => terminalMode ? terminalHwnd : claudeHwnd;
         HashSet<uint> claudePids = new HashSet<uint>();
@@ -149,6 +154,7 @@ namespace Claudia
             }
 
             PollForeground();
+            if (terminalMode) ResolveTerminal();   // 先定下跟哪个终端机，再按它挂移动通知
             WatchTargetMoves();
             FollowPlace();
             UpdateFollowMark();
@@ -243,7 +249,7 @@ namespace Claudia
         bool TargetRect(out Native.RECT r)
         {
             r = default;
-            if (terminalMode) DropStaleTerminal();
+            if (terminalMode) ResolveTerminal();
             var h = FollowHwnd;
             if (h == IntPtr.Zero || !Native.IsWindowVisible(h) || FollowNative.IsIconic(h) || terminalMode && FullscreenNative.Cloaked(h)) return false;
             if (!WindowFrame(h, out r)) return false;
@@ -273,26 +279,68 @@ namespace Claudia
             PlaceAtOffsets();
         }
 
-        /// <summary>记着的终端机窗口已经不是原来那个了（关了，或者句柄被别的进程的窗口拿去用）就忘掉它：她藏起来，等你点终端机才出来</summary>
+        /// <summary>队里的终端机窗口已经不是原来那个了（关了，或者句柄被别的进程的窗口拿去用）就从队里去掉；「VS Code」改成「不算」后，队里的 VS Code 也去掉。
+        /// 现在跟的那个被去掉了就忘掉它：等 ResolveTerminal 挑下一个，队里没有看得见的就藏起来，等你点终端机才出来</summary>
         void DropStaleTerminal()
         {
-            if (terminalHwnd == IntPtr.Zero || FollowNative.IsSameProcessWindow(terminalHwnd, terminalPid) && !(terminalIsCode && FollowNative.VsCodeMode() == "off")) return;   // 「VS Code」改成「不算」后，记着的 VS Code 也忘掉
+            if (terminals.Count == 0 && terminalHwnd == IntPtr.Zero) return;
+            var off = FollowNative.VsCodeMode() == "off";
+            terminals.RemoveAll(e =>
+            {
+                var gone = !FollowNative.IsSameProcessWindow(e.Hwnd, e.Pid) || e.IsCode && off;
+                if (gone) TerminalArea.Forget(e.Hwnd);
+                return gone;
+            });
+            if (terminalHwnd == IntPtr.Zero || terminals.Exists(e => e.Hwnd == terminalHwnd)) return;
             terminalHwnd = IntPtr.Zero; terminalPid = 0; terminalIsCode = false;
             if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
         }
 
-        /// <summary>前台换成了 front：它（的顶层窗口）是终端机就记成最后点过的，给出 true；不是就给出 false，什么也不动。任何模式下都记，只有终端机窗口里才搬（FollowTerminal）</summary>
+        /// <summary>现在跟 e：换了窗口就清掉摆位置的缓存，下一次按存着的离右下角多远摆（和点终端机切过去走同一条路）</summary>
+        void SetCurrentTerminal(TermEntry e)
+        {
+            terminalIsCode = e.IsCode; terminalPid = e.Pid;
+            if (e.Hwnd == terminalHwnd) return;
+            terminalHwnd = e.Hwnd;
+            if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
+        }
+
+        /// <summary>终端机 e 现在能让她待：窗口看得见、没最小化、不在别的虚拟桌面；VS Code 在「只要终端机」设置下，终端区域还得存在（读后台线程量的缓存，不在界面线程上量）。
+        /// 不是现在跟的那个（候选）要求缓存是新量的：旧缓存可能是面板收起之前的</summary>
+        bool TerminalAvailable(TermEntry e)
+        {
+            var h = e.Hwnd;
+            if (!Native.IsWindowVisible(h) || FollowNative.IsIconic(h) || FullscreenNative.Cloaked(h) || !WindowFrame(h, out var frame)) return false;
+            if (!e.IsCode || FollowNative.VsCodeMode() != "panel") return true;
+            return TerminalArea.TryGet(h, frame, out _, e.Hwnd == terminalHwnd ? int.MaxValue : TerminalArea.CandidateMaxAgeMs);
+        }
+
+        /// <summary>定下现在跟队里哪个终端机（每次摆位置之前走一遍）：
+        /// 点过的那个（队头）又是前台、看得见，就跟它；不然现在跟的那个还看得见就不动；不然退到队里最近的、看得见的；一个都没有就留着现在这个（它回来了自己再出现），它也没了就是 Zero</summary>
+        void ResolveTerminal()
+        {
+            DropStaleTerminal();
+            if (terminals.Count == 0) return;
+            var head = terminals[0];
+            if (head.Hwnd != terminalHwnd && head.Hwnd == FollowNative.RootOf(FollowNative.ForegroundWindow()) && TerminalAvailable(head)) { SetCurrentTerminal(head); return; }   // 你正在它里面（VS Code 里重新打开终端面板时前台没换，只能这样认）
+            var cur = terminals.Find(e => e.Hwnd == terminalHwnd);
+            if (cur != null && TerminalAvailable(cur)) return;
+            var next = terminals.Find(e => e != cur && TerminalAvailable(e));
+            if (next != null) SetCurrentTerminal(next);
+        }
+
+        /// <summary>前台换成了 front：它（的顶层窗口）是终端机就排到队头、成了现在跟的，给出 true；不是就给出 false，什么也不动。任何模式下都记，只有终端机窗口里才搬（FollowTerminal）</summary>
         bool RememberTerminal(IntPtr front)
         {
             DropStaleTerminal();
             var t = FollowNative.TerminalOf(front, out var isCode);
             if (t == IntPtr.Zero) return false;
-            terminalIsCode = isCode;
-            if (t != terminalHwnd)
-            {
-                terminalHwnd = t; Native.GetWindowThreadProcessId(t, out terminalPid);
-                if (terminalMode) lastClaude = null;   // Claude 窗口里 lastClaude 记的是 Claude 的位置，不能清
-            }
+            var i = terminals.FindIndex(e => e.Hwnd == t);
+            var entry = i >= 0 ? terminals[i] : new TermEntry { Hwnd = t };
+            Native.GetWindowThreadProcessId(t, out entry.Pid);
+            entry.IsCode = isCode;
+            if (i != 0) { if (i > 0) terminals.RemoveAt(i); terminals.Insert(0, entry); }
+            SetCurrentTerminal(entry);
             return true;
         }
 
