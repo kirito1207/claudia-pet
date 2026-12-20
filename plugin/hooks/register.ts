@@ -221,8 +221,9 @@ function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
 async function askNow($: EngineInterface, m: Mirror): Promise<void> {
   if (m.last.pose === 'asking') return
   const before = { ...m.last }
-  await put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })
-  m.asked = before
+  const written = put($, m, { pose: 'asking', event: 'Notification', tool: '', ts: now() })   // put 清 m.asked 是同步的
+  m.asked = before   // 紧跟着同步设上，不等写完：写的时候同时来的 busy 才找得到要恢复的动作
+  await written
   await notify($, 'waiting')
 }
 // 动作没变、只有焦点或子代理变了：把这个会话的文件刷新一遍（ts 刷成现在，桌宠 600 秒的过期筛选才不会丢掉有焦点的会话）

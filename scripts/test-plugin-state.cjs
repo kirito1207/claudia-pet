@@ -269,6 +269,14 @@ Date.now = () => clock;
   await state('waiting', 'permission prompt'); await send('classic.Notification', { notification_type: 'permission_prompt' });
   assert.equal(waitingNotices(), noticesReverse + 1, 'classic.Notification after session.state raised a second notice');
   await state('busy'); assert.equal(main().pose, 'thinking');
+  // waiting and busy handled while the waiting write is still held: the pose ends restored, not asking
+  finish = pending('Bash'); await flush();
+  const releaseHeld = holdWrites();
+  const heldWaiting = handlers['session.state']($, { status: 'waiting', waitingFor: 'permission prompt' }, async e => ({ status: e.status }));
+  const heldBusy = handlers['session.state']($, { status: 'busy' }, async e => ({ status: e.status }));
+  await flush(); releaseHeld(); await Promise.all([heldWaiting, heldBusy]); await flush();
+  assert.equal(main().pose, 'running', 'busy handled during the asking write left the pet asking');
+  await finish(); assert.equal(main().pose, 'thinking');
   // a waiting reason that is not a question for the person changes nothing
   await state('waiting', 'goal proposal'); assert.equal(main().pose, 'thinking');
   await state('busy');
