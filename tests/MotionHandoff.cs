@@ -486,7 +486,7 @@ namespace Claudia
                 FollowNative.ForegroundWindow = oldForeground;
                 foreach (var f in forms) if (!f.IsDisposed) f.Dispose();
             }
-            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides when it is minimized, closed, reused by another process or none was focused, keeps one shared offset set in followTerminal and applies the startup guard");
+            Console.WriteLine("PASS: terminal mode follows the last focused terminal (by exe name, tracked in every mode), hides only when no other terminal is available (its window is minimized, closed, reused by another process, or none was focused), keeps one shared offset set in followTerminal and applies the startup guard");
         }
         // Setting "VS Code" (app.json vscodeFollow): panel = only the terminal area measured by UI Automation counts (default), window = the whole window, off = not a terminal.
         public static void TestVsCodeFollow()
