@@ -126,6 +126,7 @@ namespace Claudia
             Native.GetWindowRect(hwnd, out var r);
             var pointer = Forms.Cursor.Position;
             dragging = true; dragTick0 = Environment.TickCount; sentAny = false;
+            dragFrames = dragMaxGap = 0; dragFrameAt = dragTick0;
             StartDragPump();
             StartDragHook();
             packet["x"] = r.Left; packet["y"] = r.Top;
@@ -258,11 +259,31 @@ namespace Claudia
             // 松手前最后一段移动先补齐，再用松手消息自带的时间算速度（不用「处理到它」的时刻）
             PumpDragPointer((uint)upTimestamp);
             Native.GetWindowRect(hwnd, out var r);
+            LogSlowDrag(unchecked(upTimestamp - dragTick0));
             // Once released, reject any old drag-frame messages still queued by WebView2.
             dragging = false; flying = true;
             StopDragPump();
             var upMs = DragMs((uint)upTimestamp);
             Js($"petMotion.end({{id:{motionId},x:{r.Left},y:{r.Top},time:{Num(upMs)}}})");
+        }
+        // ---- 拖动偏慢时记一行日志（2026-12-27：有人反馈拖动延迟很高，当时没有任何记录可查）----
+        // 她跟着鼠标走的每一步都是网页算好交回来的，网页画得慢，她就落后。正常时什么都不记
+        int dragFrames, dragMaxGap, dragFrameAt, slowDragLogs;
+        /// <summary>这次拖动慢不慢：短于 0.3 秒的不看；平均不到 30 帧 / 秒，或中途停过 0.2 秒以上算慢</summary>
+        static bool SlowDrag(int ms, int frames, int maxGap) => ms >= 300 && (frames * 1000.0 / ms < 30 || maxGap >= 200);
+        async void LogSlowDrag(int ms)
+        {
+            int frames = dragFrames, gap = Math.Max(dragMaxGap, unchecked(Environment.TickCount - dragFrameAt));
+            if (!SlowDrag(ms, frames, gap) || slowDragLogs >= 20) return;   // 一次运行最多 20 次
+            slowDragLogs++;
+            Store.Log($"拖动偏慢：拖了 {ms} 毫秒，网页交回 {frames} 步（每秒 {Math.Round(frames * 1000.0 / ms)} 步），最长停了 {gap} 毫秒；窗口 {Host.Width}×{Host.Height}，缩放 {Math.Round(Host.DpiScale * 100)}%，{(desktopMode ? "在桌面上" : "在 Claude 窗口里")}");
+            try
+            {
+                var acting = await Eval("pose");
+                await System.Threading.Tasks.Task.Delay(1500);   // 她可能正飞着：等停了再问显卡，别再添一次卡顿
+                Store.Log($"拖动偏慢：当时在演 {acting}，网页用的显卡 {await Eval("graphicsName()")}");
+            }
+            catch { }
         }
         void StopMotion(bool save = true)
         {
@@ -288,6 +309,7 @@ namespace Claudia
             var phase = m.TryGetValue("phase", out var ph) ? ph as string : null;
             if (phase == "drag" && !dragging || phase == "flight" && !flying || phase == "end" && dragging) return;
             if (phase != "drag" && phase != "flight" && phase != "end") return;
+            if (phase == "drag") { var at = Environment.TickCount; dragFrames++; dragMaxGap = Math.Max(dragMaxGap, unchecked(at - dragFrameAt)); dragFrameAt = at; }
             var x = Convert.ToDouble(m["x"]); var y = Convert.ToDouble(m["y"]);
             if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y)) return;
             var position = (x: (int)Math.Round(x), y: (int)Math.Round(y));

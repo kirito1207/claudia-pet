@@ -28,6 +28,16 @@ namespace Claudia
             return PackageNames.Any(n => folder.StartsWith(n + "_", StringComparison.OrdinalIgnoreCase));
         }
 
+        /// <summary>商店版的包系列名，如 Claude_pzs8sxrjxfjjc（包名 + 发布者，去掉版本和架构）：配置目录就叫这个名字。不是商店版返回 null</summary>
+        public static string FamilyOf(string path)
+        {
+            if (!InPackage(path)) return null;
+            const string root = @"\WindowsApps\";
+            var folder = path.Substring(path.IndexOf(root, StringComparison.OrdinalIgnoreCase) + root.Length).Split('\\')[0];
+            var publisher = folder.LastIndexOf("__", StringComparison.Ordinal);
+            return publisher < 0 ? null : folder.Substring(0, folder.IndexOf('_')) + "_" + folder.Substring(publisher + 2);
+        }
+
         /// <summary>安装版的本体：AnthropicClaude\app-&lt;版本&gt;\claude.exe（紧挨着，不往下找子目录）</summary>
         public static bool InSquirrelInstall(string path)
         {

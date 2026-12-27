@@ -49,7 +49,7 @@ function flush($: EngineInterface, m: Mirror): Promise<void> {
     const shared = m.unshared; m.unshared = undefined
     await Promise.allSettled([
       shared && write($, 'claude-state.json', { ...shared, sid, noticeV: 1 }),
-      sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, ...m.session, ...m.view }),
+      sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, ...m.session, ...(m.alive ? { alive: m.alive } : {}), ...m.view }),
     ])
   }).catch(() => {})   // 写不了就算了：不能影响 Claude
   return m.writing
@@ -174,6 +174,9 @@ type Mirror = {
   view: View
   scan: { path: string; at: number; ms: number }   // 会话记录看到哪了（找名字用）
   session?: { pose: string; event: string; ts: number }   // 会话文件里现在该是什么动作
+  alive?: number                   // 最后一次确认工具 / 子代理还在跑（秒），见 stillRunning
+  beat?: { cancel: () => void }
+  tools: number                    // 主对话还没返回的工具调用数
   unshared?: State                 // 还没写进 claude-state.json 的动作
   writing: Promise<void>
   waiting: boolean                 // 引擎说正在等你授权 / 填写（session.state），它说不等了才算完
@@ -202,6 +205,27 @@ async function liveSubagents($: EngineInterface, m: Mirror): Promise<number> {
     if (!alive) m.subagents.delete(id)
   }
   return m.subagents.size
+}
+
+// 一步跑很久、中间没有新动作时（子代理的一条长命令、主对话的长编译），每分钟在会话自己的文件里记一次「还在跑」（alive）。
+// 桌宠 3 分钟没消息会当成卡住、回待机，有它就接着演。不改动作和 ts：不算新动作，不抢别的会话。Claude 没了，计时器也没了，桌宠照旧兜底
+const BEAT_MS = 60_000
+function beat($: EngineInterface, m: Mirror): void {
+  if (m.beat) return
+  try { m.beat = $.clock.every(BEAT_MS, () => { void stillRunning($, m).catch(() => {}) }) } catch {}
+}
+function endBeat(m: Mirror): void {
+  if (m.tools > 0 || m.subagents.size > 0) return
+  m.beat?.cancel()
+  m.beat = undefined
+}
+async function stillRunning($: EngineInterface, m: Mirror): Promise<void> {
+  await liveSubagents($, m)
+  endBeat(m)
+  if (!m.beat || !m.session) return
+  heartbeat($)
+  m.alive = now()
+  await flush($, m)
 }
 
 // 正等着你的时候，同时在跑的别的工具、子代理的动作只记下，不把举着的手放下；答完再演
@@ -239,7 +263,7 @@ export const register: Register = on => {
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
   // 没收到结束事件的子代理还在不在跑，见 liveSubagents
   const m: Mirror = { last: { pose: 'idle', event: 'SessionStart', tool: '' }, mainBusy: false, compacting: false, subagents: new Map(), running: new Map(), view: {}, scan: { path: '', at: 0, ms: 0 },
-    writing: Promise.resolve(), waiting: false, questions: 0 }
+    writing: Promise.resolve(), waiting: false, questions: 0, tools: 0 }
 
   // 会话标题：启动时、你每次发消息时 Claude Code 会报；新会话的第一轮不报，靠 findTitle
   on('classic.SessionStart', async ($, e, next) => { await setTitle($, m, e.session_title); return next(e) })
@@ -247,7 +271,7 @@ export const register: Register = on => {
   on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => { void setFocus($, m, e.value).catch(() => {}); return next(e) })
 
   on('session.start', async ($, e, next) => {
-    m.mainBusy = m.compacting = m.waiting = false; m.questions = 0; m.subagents.clear(); m.running.clear()
+    m.mainBusy = m.compacting = m.waiting = false; m.questions = m.tools = 0; m.alive = undefined; m.subagents.clear(); m.running.clear(); endBeat(m)
     void ensurePet($).catch(() => {})
     try { await setFocus($, m, (await $.state.get({ plugin: 'engine', key: 'focus' })).value) } catch {}
     await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
@@ -277,6 +301,7 @@ export const register: Register = on => {
       const id = String(e.agentId)
       m.subagents.set(id, now())
       addRunning(m, id, 1)
+      beat($, m)
       try {
         if (!m.mainBusy) await put($, m, { pose: 'delegating', event: 'PreToolUse', tool: e.tool, ts: now() })
         return await next(e)
@@ -291,8 +316,14 @@ export const register: Register = on => {
     void findTitle($, m).catch(() => {})
     const question = e.tool.toLowerCase() === 'askuserquestion'
     if (question) m.questions += 1
+    m.tools += 1
+    beat($, m)
     let r
-    try { r = await next(e) } finally { if (question) m.questions = Math.max(0, m.questions - 1) }
+    try { r = await next(e) } finally {
+      if (question) m.questions = Math.max(0, m.questions - 1)
+      m.tools = Math.max(0, m.tools - 1)
+      endBeat(m)
+    }
     const failed = 'deny' in r && r.deny !== undefined ? true : r.isError === true
     await put($, m, { pose: failed ? 'oops' : 'thinking', event: 'PostToolUse', tool: e.tool, ts: now() })
     return r
@@ -301,6 +332,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) {   // 子代理做完：不庆祝、不发「完成」通知，主对话接着干；最后一个做完、主对话也闲着，回待机
       m.subagents.delete(String(e.agentId))
+      endBeat(m)
       if (!m.mainBusy && await liveSubagents($, m) === 0 && !m.mainBusy) await put($, m, { pose: 'idle', event: 'SubagentsDone', tool: '', ts: now() })
       return next(e)
     }

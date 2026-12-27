@@ -357,6 +357,28 @@ def log_launch(origin, ok, detail):
     store.log(f"{origin}：" + (f"已打开（独立进程 {detail}）" if ok else f"打开失败：{detail}"))
 
 
+def still_quit(quit_at, desktop_at, caller_at, boot_at):
+    """从菜单退出过以后，这次还要不要接着不出来（unix 秒）。退出之后重启过电脑就算过去了；不然看 Claude 是什么时候开的：
+    桌面端开着就看桌面端（它每开一个会话都会起一个新的 Claude Code，不能算重开），没开着就是只用终端，看叫她出来的这个 Claude Code"""
+    opened = desktop_at if desktop_at is not None else caller_at
+    return not (boot_at and boot_at > quit_at) and not (opened is not None and opened > quit_at)
+
+
+def caller_started_at():
+    """叫她出来的那个 Claude Code 是什么时候开的：往上找最近的 claude（npm 装的是 node、bun）进程；找不到返回 None"""
+    pid = os.getppid()
+    try:
+        for _ in range(5):
+            name, rest = open(f"/proc/{pid}/stat").read().split("(", 1)[1].rsplit(")", 1)
+            fields = rest.split()
+            if name in ("claude", "node", "bun"):
+                return _boot_time() + int(fields[19]) / _CLK
+            pid = int(fields[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def ensure(origin):
     """Claude Code 插件、桌面端 MCP 用它把桌宠叫出来；结果写进日志（origin：谁叫的）。叫出来了返回 True"""
     if pet_running("leader"):   # 有负责人就是在跑（每只平级，见 pethub.py）
@@ -364,8 +386,7 @@ def ensure(origin):
         return False
     if USER_QUIT_FLAG.exists():
         quit_at = USER_QUIT_FLAG.stat().st_mtime
-        claude_at = claude_started_at()
-        if claude_at is None or claude_at <= quit_at:
+        if still_quit(quit_at, claude_started_at(), caller_started_at(), _boot_time()):
             store.log(f"{origin}：不打开：你从菜单退出过，这个 Claude 是在那之前就开着的")
             return False
     ok, detail = launch([BY_CLAUDE_ARG])

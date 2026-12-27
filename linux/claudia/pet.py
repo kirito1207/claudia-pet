@@ -52,6 +52,10 @@ def _clamp(v, lo, hi):
     return max(lo, min(v, hi))
 
 
+def _is_rect(r):
+    return isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in r)
+
+
 def _ms():
     return GLib.get_monotonic_time() / 1000.0
 
@@ -109,6 +113,7 @@ class Pet:
         self.x = self.y = 0
         self.w, self.h = BASE_W, BASE_H
         self.hit_rects = None
+        self.stood_before = None   # 换画布之前是不是站在底边上；下一次 apply_scale 用掉
         self.feet_gap = 0   # 网页报来的脚底到画布底边多远（画布像素），随 hitRects 一起来
         self.applied_hit = None
         self.concealed = self.session_locked = self.user_hidden = False
@@ -344,11 +349,16 @@ class Pet:
             if isinstance(m["hitRects"], list):
                 reported, old_b = self.hit_rects is not None, self.body_margins()[3]
                 self.hit_rects = m["hitRects"]
+                b = m.get("bodyRect")
+                self.body_hit = b if _is_rect(b) else None
                 gap = m.get("feetGap")
                 self.feet_gap = gap if isinstance(gap, (int, float)) and not isinstance(gap, bool) and gap > 0 else 0
                 self.update_hit_rects()
                 if reported and self.body_margins()[3] != old_b:   # 第一次报来是启动摆位，不算开关变了
                     self.replace_for_feet_gap(old_b)
+                # 启动时还不知道脚在哪，默认位置是按窗口底边摆的，人悬在半空：现在知道了，重新摆一次。你自己放过的位置不动
+                if not reported and self.desktop_mode and self.shown and not (self.dragging or self.flying) and "desk" not in store.settings:
+                    self.place_on_desktop()
                 if not self.revealed and not getattr(self, "reveal_polling", False):
                     self.reveal_polling = True
                     GLib.timeout_add(100, self.reveal_when_drawn)
@@ -693,13 +703,15 @@ class Pet:
             return None
         return (x, y, x + w, y + h) if w > 0 and h > 0 else None
 
+    def body_region(self):
+        """网页报来的人物本体（画布坐标）。旧网页不报：退回能点到的区域里最大的那块；还没报过是 None"""
+        if self.hit_rects is not None and getattr(self, "body_hit", None):
+            return self.body_hit
+        return max((r for r in self.hit_rects or [] if _is_rect(r)), key=lambda r: r[2] * r[3], default=None)
+
     def body_rect(self):
-        """人物本体在屏幕上的范围（能点到的区域里最大的那块）"""
-        best = None
-        for r in self.hit_rects or []:
-            if isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) for v in r):
-                if best is None or r[2] * r[3] > best[2] * best[3]:
-                    best = r
+        """人物本体在屏幕上的范围"""
+        best = self.body_region()
         if best is None:
             return self.x, self.y, self.x + self.w, self.y + self.h
         z = self.zoom()
@@ -795,15 +807,11 @@ class Pet:
     def known_body_margins(self):
         """窗口比人物大（头顶留着气泡的地方，左右也有空）：人物本体离窗口左、上、右边各多远（窗口像素）。
         第四个数是脚底离窗口底边多远：窗口底下留给名牌、额度的那块，网页报 feetGap = 这块里没被文字占用的那段：名牌和额度都不显示时脚就能贴到底边，显示时只留文字实际占的高度。
-        本体 = 网页报来的能点到的区域里最大的那块。碰边、走到边都按本体算，不然头离屏幕顶还有一截就被弹回来
+        本体 = 网页报来的 bodyRect（见 body_region）。碰边、走到边都按本体算，不然头离屏幕顶还有一截就被弹回来
         （2026-11-17 用户说「上边的判定有问题」）。拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去"""
         if (self.dragging or self.flying) and getattr(self, "motion_margins", None):
             return self.motion_margins
-        best = None
-        for r in self.hit_rects or []:
-            if isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) for v in r):
-                if best is None or r[2] * r[3] > best[2] * best[3]:
-                    best = r
+        best = self.body_region()
         if best is None:
             return None   # 网页还没报过能点到的区域（刚启动、刚换页）：本体范围未知；要保存的位置、读回来的位置不能按 0 夹
         z = self.zoom()
@@ -1297,6 +1305,8 @@ class Pet:
                 return
             size = web.canvas_size(o) if self.ready else None
             if size:
+                if self.stood_before is None:   # 要在换画布之前看：换了以后旧窗口和旧的脚下空位不能一起算
+                    self.stood_before = self.on_floor(self.body_margins()[3])
                 self.page_w, self.page_h, self.page_foot = size
             goal, self.pending_target = getattr(self, "pending_target", None), None
             if goal is not None:
@@ -1312,7 +1322,8 @@ class Pet:
 
     def apply_scale(self, scale, anchor="bottom"):
         old = (self.x, self.y, self.x + self.w, self.y + self.h)
-        standing = self.on_floor(self.body_margins()[3])
+        standing = self.on_floor(self.body_margins()[3]) if self.stood_before is None else self.stood_before
+        self.stood_before = None
         w, h = max(1, round(self.page_w * scale)), max(1, round(self.page_h * scale))
         self.w, self.h = w, h
         self.window.setFixedSize(w, h)

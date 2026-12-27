@@ -236,6 +236,13 @@ assert.equal(Appearance.rgba('#102030', .5), 'rgba(16, 32, 48, 0.5)');
       await feetPage.evaluate(() => setQuota('claude', { lines: ['额度第一行', '额度第二行', '额度第三行', '额度第四行'] }));
       const fourRows = await feetMatchesLabels('a four-row text quota must be re-reported with a smaller gap');
       assert.ok(fourRows < oneRow - 20, `four quota rows (${fourRows}) must leave less room than one row (${oneRow})`);
+      // 额度字再大也不能被当成人物本体（贴着屏幕顶边时会只剩额度）：bodyRect 是人物那一块，不是最大的那块
+      const big = await feetPage.evaluate(() => { setSizes(.6, 1.6, false); setQuota('claude', { lines: Array(4).fill('5 小时额度还剩 62%，18:00 重置') }); return new Promise(r => setTimeout(() => {
+        const last = messages.filter(m => m.hitRects).at(-1), b = $('body').getBoundingClientRect(), area = q => q[2] * q[3]
+        r({ body: last.bodyRect, listed: last.hitRects.some(q => String(q) === String(last.bodyRect)), largest: last.hitRects.reduce((x, y) => area(y) > area(x) ? y : x), at: [(b.left - fitX) / fit, (b.top - fitY) / fit] }) }, 500)) });
+      assert.ok(big.listed && Math.abs(big.body[0] + 4 - big.at[0]) <= 3 && Math.abs(big.body[1] + 4 - big.at[1]) <= 3, `bodyRect must be the character: ${JSON.stringify(big)}`);
+      assert.notDeepEqual(big.largest, big.body, 'this case needs a quota larger than the character: ' + JSON.stringify(big));
+      await feetPage.evaluate(() => { setSizes(1, 1.4, false); setQuota('claude', { lines: ['额度第一行', '额度第二行', '额度第三行', '额度第四行'] }) }); await feetPage.waitForTimeout(400);
       await feetPage.evaluate(() => setQuotaStyle('bars'));
       await feetMatchesLabels('a quota shown as bars must follow its own height');
       await feetPage.evaluate(() => setShowName(true));

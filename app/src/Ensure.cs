@@ -34,11 +34,54 @@ namespace Claudia
             if (File.Exists(quit))
             {
                 var quitAt = File.GetLastWriteTimeUtc(quit);
-                var claudeAt = ClaudeStartedAt();
-                if (claudeAt == null || claudeAt <= quitAt) return Loc.T("cli.ensure.skippedAfterQuit");
+                if (StillQuit(quitAt, ClaudeStartedAt(), CallerStartedAt(), SignedInAt())) return Loc.T("cli.ensure.skippedAfterQuit");
             }
             return Launch(Process.GetCurrentProcess().MainModule.FileName, ByClaudeArg);
         }
+
+        /// <summary>从菜单退出过以后，这次还要不要接着不出来（时间都是 UTC）。退出之后重新登录过 Windows（重启、关机再开）就算过去了；
+        /// 不然看 Claude 是什么时候开的：桌面端开着就看桌面端（它每开一个会话都会起一个新的 Claude Code，不能算重开），
+        /// 没开着就是只用终端，看叫她出来的这个 Claude Code</summary>
+        internal static bool StillQuit(DateTime quitAt, DateTime? desktopAt, DateTime? callerAt, DateTime? signedInAt) =>
+            !(signedInAt > quitAt) && !((desktopAt ?? callerAt) > quitAt);
+
+        /// <summary>叫她出来的那个 Claude Code 是什么时候开的：往上找最近的 claude（npm 装的是 node、bun）进程；找不到返回 null</summary>
+        static DateTime? CallerStartedAt()
+        {
+            try
+            {
+                var child = Process.GetCurrentProcess();
+                for (var i = 0; i < 5; i++)
+                {
+                    var info = new PROCESS_BASIC_INFORMATION();
+                    if (NtQueryInformationProcess(child.Handle, 0, ref info, Marshal.SizeOf(info), out _) != 0) return null;
+                    var parent = Process.GetProcessById(info.parentPid.ToInt32());
+                    if (parent.StartTime > child.StartTime) return null;   // 真正的父进程已经没了，编号给了别人
+                    if (new[] { "claude", "node", "bun" }.Contains(parent.ProcessName, StringComparer.OrdinalIgnoreCase)) return parent.StartTime.ToUniversalTime();
+                    child = parent;
+                }
+            }
+            catch { }
+            return null;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_BASIC_INFORMATION { public IntPtr exitStatus, peb, affinity, priority, pid, parentPid; }
+        [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, ref PROCESS_BASIC_INFORMATION info, int size, out int used);
+
+        /// <summary>这次登录 Windows 是什么时候；问不到返回 null。不用开机时间：开着「快速启动」时关机再开，系统的开机计时不清零</summary>
+        internal static DateTime? SignedInAt()
+        {
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, -1 /* 当前会话 */, 24 /* WTSSessionInfo */, out var p, out var size)) return null;
+            try
+            {
+                const int logonTime = 200;   // WTSINFOW.LogonTime 的偏移：8 个 4 字节、三段定长文字（32 + 17 + 21 个字符）补齐到 176，再过 3 个时间
+                var t = size >= logonTime + 8 ? Marshal.ReadInt64(p, logonTime) : 0;
+                return t > 0 ? DateTime.FromFileTimeUtc(t) : (DateTime?)null;
+            }
+            finally { WTSFreeMemory(p); }
+        }
+        [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int kind, out IntPtr buffer, out int size);
+        [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
 
         /// <summary>Claude 桌面端最早的那个进程是什么时候开的（UTC）；没开返回 null</summary>
         static DateTime? ClaudeStartedAt()

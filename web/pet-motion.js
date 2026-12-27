@@ -70,11 +70,15 @@
       const s = this.state, b = this.bounds;
       let impactX = 0, impactY = 0, edge = null, landing = 0, atRest = false, shake = false;
       if (this.phase === 'drag') {
-        const dt = Math.min(rawDt, 1 / 30);
         if (this.enabled) {
-          s.vx = this.core.springStep(s.vx, s.x, this.target.x, dt, this.cfg.throwPower);
-          s.vy = this.core.springStep(s.vy, s.y, this.target.y, dt, this.cfg.throwPower);
-          s.x += s.vx * dt; s.y += s.vy * dt;
+          // The spring must run in real time. Capping one frame at 1/30 s made her trail the further the slower the page
+          // drew (342 ms at 10 fps instead of 130); a long frame is now several short steps. One step up to 1/30 s, as before.
+          const elapsed = Math.min(rawDt, .5), steps = elapsed <= 1 / 30 ? 1 : Math.ceil(elapsed * 60), dt = elapsed / steps;
+          for (let i = 0; i < steps; i++) {
+            s.vx = this.core.springStep(s.vx, s.x, this.target.x, dt, this.cfg.throwPower);
+            s.vy = this.core.springStep(s.vy, s.y, this.target.y, dt, this.cfg.throwPower);
+            s.x += s.vx * dt; s.y += s.vy * dt;
+          }
         } else { s.x = this.target.x; s.y = this.target.y; }
         if (!this.swingDir) {
           if (Math.abs(s.x - this.swingX) > 18) { this.swingDir = Math.sign(s.x - this.swingX); this.swingX = s.x; }

@@ -188,6 +188,9 @@ namespace Claudia
         public const int KeepS = 600;
         readonly Dictionary<string, Dictionary<string, object>> bySid = new Dictionary<string, Dictionary<string, object>>();
         static double Ts(Dictionary<string, object> s) => Convert.ToDouble(s["ts"]);   // 进来前查过：一定是有限的数字
+        /// <summary>最后一次知道它还在动：动作的时间，或插件之后报的「还在跑」（alive，一步跑很久时每分钟一次）</summary>
+        static double Seen(Dictionary<string, object> s) =>
+            s.TryGetValue("alive", out var a) && (a is int || a is long || a is decimal || a is double) ? Math.Max(Ts(s), Convert.ToDouble(a)) : Ts(s);
 
         /// <summary>收下一批：坏记录跳过，同一个会话留新的，过期的扔掉。返回收下的（原样顺序）</summary>
         public List<Dictionary<string, object>> Merge(IEnumerable<Dictionary<string, object>> states)
@@ -199,7 +202,7 @@ namespace Claudia
                 if (!bySid.TryGetValue(sid, out var old) || Ts(old) <= Ts(st)) bySid[sid] = st;
             }
             var cutoff = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - KeepS;
-            foreach (var sid in bySid.Where(kv => Ts(kv.Value) < cutoff).Select(kv => kv.Key).ToList()) bySid.Remove(sid);
+            foreach (var sid in bySid.Where(kv => Seen(kv.Value) < cutoff).Select(kv => kv.Key).ToList()) bySid.Remove(sid);
             return good;
         }
         public List<Dictionary<string, object>> Values => bySid.Values.ToList();

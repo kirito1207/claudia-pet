@@ -109,4 +109,18 @@ if (process.argv[2]) {
   near(h.m.state.x, 700); near(h.m.state.y, 350); near(h.m.target.x, 700);
   h.m.stop();
 }
-console.log('PASS: small fast horizontal fling, continuous release and no-gravity gentle put-down, landing-only squash signal, monitor switch without shift');
+// 画得慢时也按真实时间跟手（2026-12-27 有人反馈拖动延迟很高）：不能帧数越低落后越多
+{
+  const behind = fps => {
+    const h = harness(), wide = { minX: -1e6, minY: -1e6, maxX: 1e6, maxY: 1e6 }; let t = 0;
+    h.m.begin({ id: 6, x: 0, y: 0, downX: 0, downY: 0, px: 0, py: 0, time: 0, physics: cfg, bounds: wide, enabled: true });
+    while (t < 1500) { t += 1000 / fps; h.m.pointer({ id: 6, px: t, py: 0, time: t }); h.frame(1000 / fps); }
+    const lag = t - h.m.state.x;   // 1000 像素 / 秒：落后几像素就是几毫秒
+    for (let i = 0; i < fps; i++) h.frame(1000 / fps);
+    assert.ok(Math.abs(h.m.state.x - t) < 1, `${fps} fps: not under the pointer a second after it stopped`);
+    h.m.stop(); return lag;
+  };
+  const normal = behind(60);
+  for (const fps of [30, 20, 15, 10, 5]) assert.ok(behind(fps) <= normal + 10, `${fps} fps: ${behind(fps)} ms behind the pointer, ${normal} ms at 60 fps`);
+}
+console.log('PASS: small fast horizontal fling, continuous release and no-gravity gentle put-down, landing-only squash signal, monitor switch without shift, no extra lag when the page draws slowly');

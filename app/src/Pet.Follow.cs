@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -271,7 +272,7 @@ namespace Claudia
 
         // 窗口比人物大（头顶留着气泡，左右给动作留空：派活的小布偶会跑到人物两边，2026-11-24 窗口从 260 加宽到 330，11-26 再加到 380）。
         // 碰边、走到边、夹回看得见的地方都按人物本体算，不按窗口边，不然人离屏幕边还空着一截就被弹回来（同 Linux 版 body_margins）。
-        // 本体 = 网页报来的能点到的区域里最大的那块；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去。
+        // 本体 = 网页报来的 bodyRect；拖动、飞行时用开始那一刻的，免得边界跟着气泡变来变去。
         // b = 脚底到窗口底边的空位：窗口底下留给名牌、额度的那块，网页报 feetGap = 这块里没被文字占用的那段：名牌和额度都不显示时脚就能贴到底边，显示时只留文字实际占的高度
         (int l, int t, int r, int b)? motionMargins;
         double feetGap;   // 网页报来的脚底到画布底边多远（画布像素），随 hitRects 一起来（见 AcceptHitReport）
@@ -281,7 +282,7 @@ namespace Claudia
             if ((dragging || flying) && motionMargins.HasValue) return motionMargins.Value;
             if (Host == null || hitRects == null || pageW <= 0) return null;
             double[] best = null;
-            foreach (var o in hitRects)
+            foreach (var o in bodyRect != null ? new object[] { bodyRect } : hitRects)   // 旧网页不报本体：退回最大的那块
             {
                 if (!(o is object[] a) || a.Length != 4) continue;
                 double[] v;
@@ -478,6 +479,9 @@ namespace Claudia
                 }
                 return set;
             }
+
+            /// <summary>正开着的桌面端本体的路径</summary>
+            public static List<string> ClaudeAppPaths() => ClaudeAppPids().Select(PathOf).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             /// <summary>Claude 的主窗口：Chrome_WidgetWin_1、有标题、不是工具窗口，挑最大的</summary>
             public static IntPtr FindClaudeMain(HashSet<uint> pids)

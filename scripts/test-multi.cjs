@@ -219,6 +219,26 @@ const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
       assert.equal(await t.pose(), 'asking'); assert.deepEqual(await t.lit(), [out], 'the session that asks has no lit card')
       await close(t)
     },
+    async function aStepThatTakesLong() {
+      // one session: no new action for 7 minutes, but the plugin keeps saying it is still running
+      const t = await open(), skip = ms => t.page.clock.fastForward(ms)   // jumps: minutes of drawn frames are not what this checks
+      const start = await t.page.evaluate(() => { const ts = Date.now() / 1000, s = { sid: 'a', pose: 'delegating', event: 'PreToolUse', ts }; setSessionStates('claude', [s]); applyCharState('claude', s); return ts })
+      const alive = (sid, pose, ts) => t.page.evaluate(([sid, pose, ts]) => setSessionStates('claude', [{ sid, pose, event: 'PreToolUse', ts, alive: Date.now() / 1000 }]), [sid, pose, ts])
+      for (let i = 0; i < 7; i++) { await skip(60000); await alive('a', 'delegating', start) }
+      assert.equal(await t.pose(), 'delegating', 'she stopped although the step was still running')
+      assert.equal(await t.page.evaluate(() => aiActivity()), 'work')
+      // Claude is gone: no more signs of life, she goes idle after 3 minutes as before
+      await skip(150000); assert.equal(await t.pose(), 'delegating')
+      await skip(40000); await t.run(12000);   // the clip's own ending is about 10 s
+      assert.equal(await t.pose(), 'idle', 'the 3 minute fallback was lost')
+      // two sessions: the quiet one keeps its card, and its signs of life are not new actions
+      await t.put('b', 'reading'); await t.put('c', 'writing'); await t.run(7000)
+      const quiet = await t.page.evaluate(() => currentSessions().b.ts)
+      for (let i = 0; i < 12; i++) { await skip(59000); await t.put('c', i % 2 ? 'writing' : 'searching'); await alive('b', 'reading', quiet) }
+      assert.deepEqual(await t.page.evaluate(() => [...multi.cards.keys()].sort()), ['b', 'c'], 'the card of a session in a long step went away')
+      await t.run(12000); assert.notEqual(await t.pose(), 'reading', 'a sign of life was taken for a new action')
+      await close(t)
+    },
     async function characterWithoutAnimations() {
       const t = await open(false)
       await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(5500)

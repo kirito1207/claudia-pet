@@ -209,6 +209,39 @@ namespace Claudia
                     Check(now.Bottom == up.Bottom - 150, "Changing the size moved a pet in the air");
                     sized.Host.Dispose();
                 }
+                // the canvas changes first (another text size), the window follows: a standing pet stays on the floor, one in the air stays up
+                foreach (var air in new[] { 0, 150 })
+                {
+                    var canvas = Create(); Store.Settings.Remove("desk");
+                    canvas.SetCanvas(380, 410, 87); canvas.ApplyScale(1, Anchor.Feet); Report(canvas, 96); canvas.PlaceOnDesktop();
+                    Native.GetWindowRect(canvas.hwnd, out var before); Native.MoveTo(canvas.hwnd, before.Left, before.Top - air);
+                    canvas.SetCanvas(380, 362, 62); canvas.ApplyScale(1, Anchor.Feet); Report(canvas, 71);
+                    Native.GetWindowRect(canvas.hwnd, out var after);
+                    var gapNow = area.Bottom - (after.Bottom - canvas.BodyMargins().b);
+                    Check(Math.Abs(gapNow - air) <= 2, "After a text size change the feet are " + gapNow + " px above the floor, not " + air);
+                    canvas.Host.Dispose();
+                }
+                // first run: the pet is placed before the page reports where the feet are, and stands on the floor once it does; a spot the person chose is kept
+                Store.Settings.Remove("desk");
+                var first = Create(); first.PlaceOnDesktop(); Report(first, gap);
+                Check(Top(first) == area.Bottom - windowHeight + mb, "First run: the feet were left above the floor");
+                Store.Settings["desk"] = new Dictionary<string, object> { ["x"] = area.Left + 50, ["y"] = area.Top + 60 };
+                var chosen = Create(); chosen.PlaceOnDesktop(); Report(chosen, gap);
+                Check(Top(chosen) == area.Top + 60, "A saved spot was moved to the floor at startup");
+                Store.Settings.Remove("desk");
+                // a quota larger than the character: the character is what must stay on the screen
+                var bigText = Create();
+                var regions = new object[] { new object[] { 106, 100, 169, 189 }, new object[] { 0, 295, 396, 85 } };
+                bigText.AcceptHitReport(regions, new Dictionary<string, object> { ["hitRects"] = regions, ["bodyRect"] = regions[0] });
+                Check(bigText.BodyMargins().t == (int)Math.Round(100 * windowWidth / 380.0), "The quota was taken for the character: top margin " + bigText.BodyMargins().t);
+                foreach (var wrong in new object[] { "x", new object[] { 1, 2 }, new object[] { 1, 2, "3", 4 }, null })
+                {
+                    bigText.AcceptHitReport(hits, new Dictionary<string, object> { ["hitRects"] = hits, ["bodyRect"] = wrong });
+                    Check(bigText.BodyMargins().t == (int)Math.Round(15 * windowWidth / 380.0), "A malformed bodyRect was not ignored");
+                }
+                first.Host.Dispose(); chosen.Host.Dispose(); bigText.Host.Dispose();
+                Check(!SlowDrag(1000, 60, 30) && !SlowDrag(200, 2, 150), "A normal or very short drag was reported as slow");
+                Check(SlowDrag(1000, 12, 90) && SlowDrag(2000, 110, 400), "A slow drag was not reported");
                 hidden.Host.Dispose(); shown.Host.Dispose(); plain.Host.Dispose(); odd.Host.Dispose();
             }
             finally { Store.Settings = oldSettings; }
@@ -996,6 +1029,54 @@ namespace Claudia
             Console.WriteLine("PASS: Claude desktop is found under both store package names and as the installer (AnthropicClaude) build; Claude Code, the launcher and look-alikes are not");
         }
 
+        /// <summary>桌面端 MCP 写进正开着的那个 Claude 的配置；撤销时清掉每一份；从菜单退出后什么时候重新出来</summary>
+        static void TestClaudeConfigAndQuit(string data)
+        {
+            void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
+            string local = Path.Combine(data, "cfg", "Local"), roaming = Path.Combine(data, "cfg", "Roaming");
+            string Config(string dir, int hoursAgo)
+            {
+                Directory.CreateDirectory(dir); var f = Path.Combine(dir, "claude_desktop_config.json");
+                File.WriteAllText(f, "{\"mcpServers\":{\"other\":{\"command\":\"x\"},\"" + Store.AppName + "\":{\"command\":\"y\"}}}"); File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-hoursAgo)); return f;
+            }
+            const string storeApp = @"C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc\app\Claude.exe", installed = @"C:\Users\me\AppData\Local\AnthropicClaude\app-19.9903.1\claude.exe";
+            string Pick(params string[] running) => Pet.PickDesktopConfig(local, roaming, running.ToList(), out _);
+            Check(ClaudeDesktop.FamilyOf(storeApp) == "Claude_pzs8sxrjxfjjc" && ClaudeDesktop.FamilyOf(installed) == null, "Package family: " + ClaudeDesktop.FamilyOf(storeApp));
+            var fresh = Path.Combine(roaming, "Claude", "claude_desktop_config.json");
+            Check(Pick() == fresh, "Nothing there yet: " + Pick());
+            var ofStore = Config(Path.Combine(local, "Claude-Data", "claude_pzs8sxrjxfjjc"), 1);
+            Directory.CreateDirectory(Path.GetDirectoryName(fresh));
+            Check(Pick(installed) == fresh, "The installer build runs without a config yet, but the store build's was taken");
+            var ofInstaller = Config(Path.GetDirectoryName(fresh), 5);
+            Check(Pick(installed) == ofInstaller, "The installer build runs, but the newer config of the store build was taken");
+            Check(Pick(storeApp) == ofStore && Pick() == ofStore, "The store build's config was not taken");
+            File.SetLastWriteTimeUtc(ofInstaller, DateTime.UtcNow);
+            Check(Pick(storeApp) == ofStore && Pick() == ofInstaller, "The running store build lost to a newer file");
+            Check(Pet.HasMcpEntry(ofStore) && Pet.HasMcpEntry(ofInstaller), "Our entry was not seen");
+            Pet.SetMcpIn(ofStore, false);
+            Check(!Pet.HasMcpEntry(ofStore) && File.ReadAllText(ofStore).Contains("other"), "Removing our entry went wrong");
+
+            var quit = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc); DateTime before = quit.AddHours(-1), after = quit.AddHours(1);
+            foreach (var (desktop, caller, signedIn, still) in new (DateTime?, DateTime?, DateTime?, bool)[]
+            {
+                (before, before, before, true), (after, after, before, false),
+                (before, after, before, true),    // the desktop app stayed open; a new session in it is not a reopened Claude
+                (null, before, before, true), (null, after, before, false),   // terminal only: the old session, a new one
+                (null, before, after, false), (null, null, after, false), (null, null, before, true), (null, null, null, true),
+            })
+                Check(Ensure.StillQuit(quit, desktop, caller, signedIn) == still, $"StillQuit(desktop {desktop}, caller {caller}, signed in {signedIn}) should be {still}");
+            var signed = Ensure.SignedInAt();
+            Check(signed != null && signed < DateTime.UtcNow && signed > DateTime.UtcNow.AddYears(-1), "Sign-in time could not be read: " + signed);
+            var self = System.Diagnostics.Process.GetProcessesByName("explorer").Where(p => p.SessionId == System.Diagnostics.Process.GetCurrentProcess().SessionId).Select(p => p.StartTime.ToUniversalTime()).DefaultIfEmpty(DateTime.UtcNow).Min();
+            Check(signed <= self.AddSeconds(5), $"Signed in at {signed}, after the desktop came up at {self}");
+
+            var book = new SessionBook(); var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            book.Merge(new[] { new Dictionary<string, object> { ["sid"] = "long", ["ts"] = now - 1200, ["alive"] = now - 30 }, new Dictionary<string, object> { ["sid"] = "gone", ["ts"] = now - 1200, ["alive"] = now - 900 },
+                new Dictionary<string, object> { ["sid"] = "odd", ["ts"] = now - 1200, ["alive"] = "x" } });
+            Check(string.Join(",", book.Ids) == "long", "Sessions kept: " + string.Join(",", book.Ids));
+            Console.WriteLine($"PASS: MCP goes to the config of the Claude that is running and is removed from every one; after a menu quit she comes back once Claude or Windows was reopened (signed in {signed:u}); a session in a long step is kept");
+        }
+
         static void TestZOrder()
         {
             IntPtr claude = (IntPtr)100, other = (IntPtr)200, a = (IntPtr)1, b = (IntPtr)2, hidden = (IntPtr)9, app = (IntPtr)50;
@@ -1023,7 +1104,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestViewingTitle(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestViewingTitle(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestClaudeConfigAndQuit(data); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally
             {

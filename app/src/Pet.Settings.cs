@@ -107,7 +107,8 @@ namespace Claudia
         void ApplyScale(double scale, Anchor anchor = Anchor.Bottom)
         {
             Native.GetWindowRect(hwnd, out var old);
-            var standing = OnFloor(old, BodyMargins().b);
+            var standing = stoodBefore ?? OnFloor(old, BodyMargins().b);
+            stoodBefore = null;
             ResizeHost(scale);
             UpdateHitRects();
             shownZoom = scale;
@@ -125,6 +126,13 @@ namespace Claudia
 
         /// <summary>人物大小 / 文字大小变了：交给网页算画布（规则在 app/web/text-size.js），按回来的尺寸设窗口。
         /// target：人物大小要动画到哪（底边不动）；null = 文字变了（Feet）或网页刚加载完（Corner），按现在的人物大小重设一次</summary>
+        /// <summary>换画布大小。站没站在底边要在换之前看：换了以后，旧窗口、旧的脚下空位就不能一起算了，站着的会被当成悬空的</summary>
+        void SetCanvas(double w, double h, double foot)
+        {
+            if (stoodBefore == null && Native.GetWindowRect(hwnd, out var r)) stoodBefore = OnFloor(r, BodyMargins().b);
+            pageW = w; pageH = h; pageFoot = foot;
+        }
+        bool? stoodBefore;   // 换画布之前是不是站着；下一次 ApplyScale 用掉
         int sizeRequest;   // 拖滑块时好几次在路上：只按最后一次的结果设窗口（2026-11-27）
         // 被后来的请求作废时，它要去的人物大小不能跟着丢：「还原」先发大小 100%、紧接着发锁上文字，
         // 后一条作废前一条，原来就停在旧大小上（2026-11-27 Codex 复审）。目标留到真正设窗口的那一次
@@ -143,7 +151,7 @@ namespace Claudia
                     if (Store.Json.DeserializeObject(Store.Json.Deserialize<string>(json)) is Dictionary<string, object> o)
                     {
                         double w = Convert.ToDouble(o["w"]), h = Convert.ToDouble(o["h"]), foot = Convert.ToDouble(o["foot"]);
-                        pageW = w; pageH = h; pageFoot = foot;
+                        SetCanvas(w, h, foot);
                     }
                 }
                 catch (Exception e) { Store.Log("文字大小：算画布失败 " + e.Message); }

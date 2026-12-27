@@ -25,22 +25,35 @@ namespace Claudia
 
         /// <summary>桌面端的配置文件：商店版在 %LOCALAPPDATA%\Claude-Data\claude_*（或 Packages\Claude_*\LocalCache）下，安装版在 %APPDATA%\Claude。
         /// 包名是 AnthropicPBC.Claude 时（issue #11）按同样的规律找 anthropicpbc.claude_* / AnthropicPBC.Claude_*：这两个目录名是照包名推的，没在真机上见过。
-        /// 已经有的里面挑最近改过的；都没有就按商店版的位置新建</summary>
-        static string DesktopConfig
+        /// 先认正开着的那个 Claude 用的；没开着才在已经有的里面挑最近改过的（换装过另一种桌面端的，旧的那份还留着，光看时间会写进旧的）</summary>
+        static string DesktopConfig => PickDesktopConfig(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), FollowNative.ClaudeAppPaths(), out _);
+        /// <param name="found">所有可能的位置（文件不一定在）：撤销时每一份都要清</param>
+        internal static string PickDesktopConfig(string local, string roaming, List<string> running, out List<string> found)
         {
-            get
+            var families = running.Select(ClaudeDesktop.FamilyOf).Where(f => f != null).ToList();
+            var all = found = new List<string>(); var inUse = new List<string>();
+            void Add(string dir, string pattern, string sub)
             {
-                var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                var found = new List<string>();
-                void Add(string dir, string pattern, string sub) { try { if (Directory.Exists(dir)) foreach (var x in Directory.GetDirectories(dir, pattern)) found.Add(Path.Combine(x, sub, "claude_desktop_config.json")); } catch { } }
-                foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Claude-Data"), name.ToLowerInvariant() + "_*", "");
-                foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Packages"), name + "_*", Path.Combine("LocalCache", "Roaming", "Claude"));
-                found.Add(Path.Combine(roaming, "Claude", "claude_desktop_config.json"));
-                var existing = found.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-                if (existing != null) return existing;
-                return found.FirstOrDefault(f => Directory.Exists(Path.GetDirectoryName(f))) ?? found.Last();
+                try
+                {
+                    if (!Directory.Exists(dir)) return;
+                    foreach (var x in Directory.GetDirectories(dir, pattern))
+                    {
+                        var file = Path.Combine(x, sub, "claude_desktop_config.json");
+                        all.Add(file);
+                        if (families.Contains(Path.GetFileName(x), StringComparer.OrdinalIgnoreCase)) inUse.Add(file);
+                    }
+                }
+                catch { }
             }
+            foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Claude-Data"), name.ToLowerInvariant() + "_*", "");
+            foreach (var name in ClaudeDesktop.PackageNames) Add(Path.Combine(local, "Packages"), name + "_*", Path.Combine("LocalCache", "Roaming", "Claude"));
+            found.Add(Path.Combine(roaming, "Claude", "claude_desktop_config.json"));
+            if (running.Any(ClaudeDesktop.InSquirrelInstall)) inUse.Add(found.Last());
+            string Newest(List<string> files) => files.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+                ?? files.FirstOrDefault(f => Directory.Exists(Path.GetDirectoryName(f)));
+            return Newest(inUse) ?? Newest(found) ?? found.Last();
         }
 
         static List<string> PluginDirs(Dictionary<string, object> settings) =>
@@ -55,7 +68,9 @@ namespace Claudia
         static bool McpInstalled()
         {
             var cfg = Store.ReadJson(DesktopConfig);
-            return cfg != null && cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers && servers.ContainsKey(Store.AppName);
+            return cfg != null && cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers
+                && servers.TryGetValue(Store.AppName, out var s) && s is Dictionary<string, object> server && server.TryGetValue("command", out var c) && c is string command
+                && SamePath(command, Process.GetCurrentProcess().MainModule.FileName);   // 指着别处的旧程序：算没接上，再接一次就改过来
         }
         /// <summary>接入过 Claude 没有（插件或桌面端 MCP 任一个）：第一次运行选运行方式时用</summary>
         public static bool ClaudeConnected() => PluginInstalled() || McpInstalled();
@@ -121,7 +136,17 @@ namespace Claudia
 
         internal static string SetMcp(bool install)
         {
-            var file = DesktopConfig;
+            if (install) return SetMcpIn(DesktopConfig, true);
+            // 撤销：接入以后可能换装过另一种桌面端，写着我们的每一份都清掉，不留下指向已经删掉的程序的条目
+            PickDesktopConfig(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), new List<string>(), out var found);
+            var ours = found.Where(HasMcpEntry).ToList();
+            return string.Join("\n\n", (ours.Count > 0 ? ours : new List<string> { DesktopConfig }).Select(f => SetMcpIn(f, false)));
+        }
+        internal static bool HasMcpEntry(string file) =>
+            File.Exists(file) && Store.ReadJson(file) is Dictionary<string, object> cfg && cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers
+            && (servers.ContainsKey(Store.AppName) || servers.ContainsKey(OldMcpKey));
+        internal static string SetMcpIn(string file, bool install)
+        {
             var cfg = Store.ReadJson(file);
             if (cfg == null && File.Exists(file)) throw new InvalidDataException(Loc.T("integration.unreadable", ("file", file)));
             cfg = cfg ?? new Dictionary<string, object>();

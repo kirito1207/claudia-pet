@@ -91,6 +91,30 @@ Date.now = () => clock;
   }
   delete $.agent;
 
+  // ---- a long step: once a minute the session file says it is still running, without looking like a new action ----
+  {
+    let timers = [];
+    $.clock = { after: () => ({ cancel() {} }), every: (ms, fn) => { const t = { ms, fn, cancel() { timers = timers.filter(x => x !== t); } }; timers.push(t); return t; } };
+    const own = () => read('claude-session-session-a.json');
+    const minute = async () => { clock += 60_000; for (const t of [...timers]) t.fn(); await flush(); };
+    await send('session.start', {}); await send('prompt.submit', {}); assert.equal(timers.length, 0, 'nothing runs yet');
+    const finish = await pending('Bash'); assert.equal(timers.length, 1); assert.equal(timers[0].ms, 60_000);
+    const { ts } = own(), shared = files.get(prefix + 'claude-state.json');
+    for (let i = 0; i < 12; i++) await minute();
+    assert.equal(own().ts, ts, 'still running must not look like a new action'); assert.equal(own().alive, clock / 1000); assert.equal(own().pose, 'running');
+    assert.equal(files.get(prefix + 'claude-state.json'), shared, 'the shared file belongs to real actions');
+    await finish(); assert.equal(timers.length, 0, 'the timer went on after the tool');
+    // the main turn is over, a subagent goes on inside one long tool
+    const sub = await pending('Bash', 'long'); await send('turn.complete', { reason: 'answer' });
+    const since = own().ts; await minute(); await minute(); await minute(); await minute();
+    assert.equal(own().pose, 'delegating'); assert.equal(own().ts, since); assert.equal(own().alive, clock / 1000);
+    await sub(); await send('turn.complete', { agentId: 'long' }); assert.equal(timers.length, 0); assert.equal(own().pose, 'idle');
+    // a tool that fails, a new session: nothing keeps ticking
+    await assert.rejects(handlers['tool.call']($, { tool: 'Bash' }, async () => { throw Error('tool failed'); }), /tool failed/); assert.equal(timers.length, 0);
+    await pending('Bash'); await send('session.start', {}); assert.equal(timers.length, 0); assert.equal(own().alive, undefined);
+    delete $.clock;
+  }
+
   // ---- session.state: raise her hand once while it waits on the person, then go back ----
   const notices = () => { try { return read('claude-notify-session-a.json').events.filter(n => n.kind === 'waiting').length; } catch { return 0; } };
   const state = async (status, waitingFor) => assert.deepEqual(

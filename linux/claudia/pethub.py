@@ -100,8 +100,15 @@ class SessionBook:
             if not old or old["ts"] <= st["ts"]:
                 self.by_sid[st["sid"]] = st
         cutoff = time.time() - self.KEEP_S
-        self.by_sid = {k: v for k, v in self.by_sid.items() if v["ts"] >= cutoff}
+        self.by_sid = {k: v for k, v in self.by_sid.items() if self.seen(v) >= cutoff}
         return good
+
+    @staticmethod
+    def seen(s):
+        """最后一次知道它还在动：动作的时间，或插件之后报的「还在跑」（alive，一步跑很久时每分钟一次）"""
+        alive = s.get("alive")
+        ok = isinstance(alive, (int, float)) and not isinstance(alive, bool) and math.isfinite(alive)
+        return max(s["ts"], alive) if ok else s["ts"]
 
     def values(self):
         return list(self.by_sid.values())

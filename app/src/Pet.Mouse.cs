@@ -12,6 +12,7 @@ namespace Claudia
         // 网页报来（hitRects 消息，画布坐标）：桌宠本体、气泡、名牌、额度。换成窗口里的物理像素交给 DirectHost：
         // 鼠标在这几块上窗口才接，别处整个穿过去，点击直接落到后面的窗口（窗口比桌宠大，是给动作、气泡留的空间）
         object[] hitRects, appliedHitRects;
+        object[] bodyRect;   // 其中人物本体那一块（见 KnownBodyMargins）
         int appliedHitWidth;
         void UpdateHitRects()
         {
@@ -27,9 +28,12 @@ namespace Claudia
         {
             var reported = hitRects != null; var oldB = BodyMargins().b;
             hitRects = regions;
+            bodyRect = m.TryGetValue("bodyRect", out var br) && br is object[] one && one.Length == 4 && one.All(v => v is int || v is decimal || v is double) ? one : null;
             feetGap = m.TryGetValue("feetGap", out var g) && double.TryParse(Convert.ToString(g, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 0;
             UpdateHitRects();
-            if (reported && BodyMargins().b != oldB) ReplaceForFeetGap(oldB);   // 第一次报来是启动摆位，不算开关变了
+            if (reported) { if (BodyMargins().b != oldB) ReplaceForFeetGap(oldB); }   // 第一次报来是启动摆位，不算开关变了
+            // 启动时还不知道脚在哪，默认位置是按窗口底边摆的，人悬在半空：现在知道了，重新摆一次。你自己放过的位置（存着 desk）不动
+            else if (desktopMode && shownInClaude && !dragging && !flying && !Store.Settings.ContainsKey("desk")) PlaceOnDesktop();
         }
         static IEnumerable<System.Drawing.Rectangle> HitRectsToWindow(object[] rects, double zoom) =>
             rects.OfType<object[]>().Where(r => r.Length == 4).Select(r => new System.Drawing.Rectangle(

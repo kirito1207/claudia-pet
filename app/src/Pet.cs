@@ -124,7 +124,7 @@ namespace Claudia
                 await web.EnsureCoreWebView2Async(env);
                 var core = web.CoreWebView2;
                 Map(core);
-                core.NavigationStarting += (_, a) => { if (!a.Cancel) { StopMotion(); ready = false; hitRects = null; } };
+                core.NavigationStarting += (_, a) => { if (!a.Cancel) { StopMotion(); ready = false; hitRects = null; bodyRect = null; } };
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.IsZoomControlEnabled = false;
