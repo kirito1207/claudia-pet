@@ -804,6 +804,7 @@ function show(p, urgent) {
   if (exiting) { exiting.next = () => show(p, true); return }
   if (p !== pose && leaveVia(() => show(p, true), p)) return
   shownAt = Date.now()
+  userPose = userShowing ? p : null
   clearTimeout(revertTimer)
   if (p !== pose) {
     setPose(p)
@@ -813,13 +814,16 @@ function show(p, urgent) {
   }
   const ms = transientMs(p)
   if (ms) revertTimer = characterTimeout(() => {
-    const back = () => { setPose(restPose()); say(''); motionMood.attempt() }
+    const back = () => {
+      if (multi && !multi.finished) { userPose = null; shownAt = 0; refreshMulti(); if (multi) return }   // 还有几个对话在干活：接着演
+      setPose(restPose()); say(''); motionMood.attempt()
+    }
     if (!leaveVia(back)) back()
   }, ms)
 }
 // ---- 离场动作：animations[].exit {from, to} ----
 // 离开这个姿态之前，先把动画里它自己的收尾演完（睡觉：醒过来、睁眼站好；偷吃没被抓：把书收回怀里），播到标准站姿再换。
-// 走路的收尾另见 walkEnded。拖动、碰边、多会话、道别时不等，直接换
+// 走路的收尾另见 walkEnded。拖动、碰边、道别、多会话的插曲和举手不等，直接换
 // exit.except：换到这些姿态时不演收尾（偷吃时被点到，直接接被抓包）。target 是要换到的姿态
 let exiting = null, exitTimer = null, exitedFrom = null   // exiting：{ pose, next }；exitedFrom：已经演过收尾的那个姿态
 const WAKE_RATE = 2
@@ -827,7 +831,7 @@ function leaveVia(next, target = null, rate = 1) {
   const a = anim(pose)
   if (menuThrough === pose) { menuThrough = null; return false }   // 菜单点播的整段被 Claude 的新状态打断：直接切过去，不演收尾（2026-11-26 用户定）
   if (!a?.exit || exiting || exitedFrom === pose || (target && a.exit.except?.includes(target))) return false
-  if (document.documentElement.classList.contains('moving') || tumble || multi || farewellLine !== null) return false
+  if (document.documentElement.classList.contains('moving') || tumble || farewellLine !== null) return false
   // exit.continue：不跳到 exit.from，从正在播的那一帧一直正着播到收尾结束（循环段播完这一轮、再接视频里原本的后半段），不跳帧、不倒放。
   // 用在循环段两头和收尾对不上的动作上（2026-11-23 有事问你：Wan 出片后半段整体偏了，跳过去会闪一下）。睡觉不用：点醒要马上醒
   const s = sheet, to = a.exit.to ?? (a.frames ?? SHEET.frames) - 1, p = pose
@@ -859,6 +863,7 @@ function showNow(p) {
 //   要你处理的（有事问你、哎呀）不等。你点她、右键菜单换动作也不等。
 // menu: 'full'：右键菜单点播时从头一直播到收尾结束再回待机（派活 10 秒），途中 Claude 来了新状态直接切走、不演收尾（leaveVia）
 let holdUntil = 0, holdPose = null, userShowing = false, menuThrough = null
+let userPose = null   // 你点出来的动作（点她、菜单）；多会话时等它演完再接着干活
 const HOLD_BREAKERS = new Set(['asking', 'oops'])
 function holdMs(p) { const a = anim(p); return a?.holdFirstCycle && a.cycle ? Math.round((a.cycle[1] + 1) / (a.fps || SHEET.fps) * 1000) + 300 : 0 }
 function playThrough(p) {
@@ -909,7 +914,7 @@ function setCharacter(id, quiet) {
   const endMulti = () => {
     if (!multi) return
     const m = multi; multi = null
-    clearInterval(m.flipTimer); clearTimeout(m.recheck); clearTimeout(m.chatter); clearTimeout(m.sayTimer)
+    clearInterval(m.flipTimer); clearTimeout(m.recheck); clearTimeout(m.chatter); clearTimeout(m.sayTimer); clearTimeout(m.interludeTimer)
     for (const c of m.cards.values()) c.el.remove(); $('more').classList.remove('on')
   }
   dropTimers()
@@ -1219,14 +1224,20 @@ function setPageHidden(h) {
 applyFxRate()
 
 // ---- 多会话：同一个 AI 好几个对话同时在干活 ----
-// 外壳把新插件的独立会话状态和旧插件的聚合状态交过来。两个以上同时在干活时她「手忙脚乱」：
-// 左右两帧来回切（busy_left / busy_right；三个以上换更崩溃的 swamped_*），每个对话一张小卡片演它正在做的事，
-// 她转向哪边，哪边的卡片就亮。干完的卡片打绿勾、出错的变红抖一下，停几秒后消失；有对话在等你回答时她换成「等你回答」
+// 外壳把新插件的独立会话状态和旧插件的聚合状态交过来。两个以上同时在干活时，每个对话一张小卡片演它正在做的事，
+// 她自己平时演最近有新动作的那个对话（那张卡片亮着），一个至少演 SESSION_STAY 再换（2026-12-27 用户定：一直演忙碌不好，也不能丢）。
+// 「忙碌」（两个对话）和「忙不过来」（三个以上）是插曲：刚到这个数时完整演一遍，之后隔 35～55 秒跟着台词再演一遍；
+// 演的时候她看哪边，哪边的卡片亮。干完的卡片打绿勾、出错的变红抖一下，停几秒后消失；有对话在等你回答时她换成「等你回答」
 const sessions = {}         // 旧插件的聚合状态
 const sessionStates = new Map()      // 角色 → Map(会话 ID → 新插件的状态)
 const SESSION_DONE_SHOW = 4  // 干完 / 出错的卡片停几秒
-const SESSION_FLIP = 1500    // 左右两帧多久换一次
-let multi = null             // 正在演：{ side, flipTimer, cards: Map(会话id → {el, pose, shownAt, pending}), order: [会话id] }
+const SESSION_FLIP = 1500    // 左右两帧多久换一次（没有「忙碌」动画的角色）
+const SESSION_STAY = 8000    // 同一个对话至少演这么久，再换到别的对话
+const INTERLUDE_GAP = 35000  // 同一种插曲至少隔这么久：对话数在两三个之间来回跳时不反复演
+const interludeAt = {}       // busy / swamped 上次什么时候演的
+// 正在演：{ side, flipTimer, cards: Map(会话id → {el, pose, shownAt, pending}), order: [会话id], live,
+//   level: 现在算 busy 还是 swamped, due: 该演还没演的插曲, interlude: 正在演的插曲, main: 她在演哪个对话, mainAt }
+let multi = null
 
 function setSessions(id, map) {
   if (id === 'current') id = charId
@@ -1299,6 +1310,7 @@ function refreshMulti() {
   $('more').textContent = extra > 0 ? `+${extra}` : ''
   $('more').classList.toggle('on', extra > 0)
   multi.busy = busy
+  multi.live = live
   multi.asking = live.some(x => x[2] === 'ask')
   multiPose()
   // 干完的卡片过几秒自己消失：到时候再看一遍
@@ -1331,20 +1343,24 @@ function flipCard(c) {
 function startMulti() {
   if (demo) { const p = pose; pose = null; demoCards(); pose = p }   // 真的多会话来了：示意卡片先收起
   clearTimeout(thinkTimer); clearTimeout(pending); clearTimeout(revertTimer); clearTimeout(stuckTimer)
-  multi = { side: 'left', cards: new Map(), order: [], busy: 0, asking: false }
+  multi = { side: 'left', cards: new Map(), order: [], live: [], busy: 0, asking: false, level: null, due: null, interlude: null, main: null, mainAt: 0 }
   $('fx').classList.add('hide')
-  multi.flipTimer = setInterval(() => { if (multi && !multi.asking && pose !== 'busy' && pose !== 'swamped') { multi.side = multi.side === 'left' ? 'right' : 'left'; multiPose() } }, SESSION_FLIP)
+  multi.flipTimer = setInterval(() => {
+    if (!multi?.interlude || anim(multi.interlude)) return
+    multi.side = multi.side === 'left' ? 'right' : 'left'
+    setPose(`${multi.interlude}_${multi.side}`, true); multiFocus()
+  }, SESSION_FLIP)
   multi.lookTimer = setInterval(multiLook, 100)
   chatterLater()
 }
-// 多会话的台词：刚手忙脚乱时、升级成太忙时、有对话开始等你回答时各说一句（台词在 character.json 的 busy / swamped / asking），4 秒后收起
-// 一直忙着的时候（比如多个 Claude Code 会话长时间工作）：隔 35～55 秒再嘟囔一句，不然开头那句说完就一直不吭声
+// 多会话的台词：演「忙碌 / 忙不过来」插曲时、有对话开始等你回答时各说一句（台词的 busy / swamped / asking），4 秒后收起
+// 一直忙着的时候（比如多个 Claude Code 会话长时间工作）：隔 35～55 秒再演一遍插曲
 function chatterLater() {
   if (!multi) return
   clearTimeout(multi.chatter)
   multi.chatter = setTimeout(() => {
     if (!multi) return
-    if (!multi.asking && $('bubble').classList.contains('hide')) multiSay(multi.busy >= 3 ? 'swamped' : 'busy')
+    if (!multi.asking) { multi.due = multi.level; multiPose() }
     chatterLater()
   }, 35000 + Math.random() * 20000)
 }
@@ -1357,18 +1373,81 @@ function multiSay(kind) {
 }
 function multiPose() {
   if (!multi) return
-  const level = multi.asking ? 'asking' : multi.busy >= 3 ? 'swamped' : 'busy'
-  if (level !== multi.said && (level !== 'busy' || !multi.said)) multiSay(level)   // 从太忙降回两个时不再说
-  multi.said = level
-  if (multi.asking) { if (pose !== 'asking') { setPose('asking'); $('fx').classList.add('hide') } }
-  else {
-    // 两个对话：有「忙碌」动画就整段循环播（她自己左右看，卡片跟着她看的方向亮，见 multiLook）；没有就用左右两张静态图来回切
-    // 两个对话播「忙碌」，三个以上播「忙不过来」（抱着书摞左右晃）；没有动画时退回左右两张静态图
-    const lvl = multi.busy >= 3 ? 'swamped' : 'busy'
-    const p = anim(lvl) ? lvl : `${lvl}_${multi.side}`
-    if (pose !== p) { setPose(p, true); $('fx').classList.add('hide') }
+  if (multi.asking) {
+    multi.interlude = null; clearTimeout(multi.interludeTimer)
+    if (!multi.askSaid) multiSay('asking')
+    multi.askSaid = true
+    clearTimeout(pending)
+    if (pose !== 'asking') { setPose('asking'); shownAt = Date.now() }
+    multiFocus()
+    return
+  }
+  multi.askSaid = false
+  const level = multi.busy >= 3 ? 'swamped' : multi.busy === 2 ? 'busy' : null
+  // 刚变成两个、刚变成三个才演；从三个降回两个不演
+  if (level && level !== multi.level && !(level === 'busy' && multi.level) && Date.now() - (interludeAt[level] || 0) >= INTERLUDE_GAP) multi.due = level
+  if (!level) multi.due = null
+  else if (multi.due) multi.due = level
+  multi.level = level
+  if (!multiBlocked()) {
+    if (multi.due && multi.interlude !== multi.due) startInterlude()
+    else if (!multi.interlude) multiAct()
   }
   multiFocus()
+}
+// 你点她、从菜单点的动作还没演完，或者正被拖着、碰边、走路：先不动她
+function multiBlocked() {
+  return (userPose !== null && pose === userPose) || !!tumble || !!walking || clickSequence.busy || document.documentElement.classList.contains('moving')
+}
+// 插曲：从头到收尾完整演一遍（没有动画的角色用左右两张静态图来回切），演完接着干活
+function startInterlude() {
+  const m = multi, kind = m.due, a = anim(kind)
+  m.due = null; m.interlude = kind; interludeAt[kind] = Date.now()
+  for (const t of [pending, revertTimer, thinkTimer, m.interludeTimer]) clearTimeout(t)
+  chatterLater()   // 下一遍从这一遍开始时重新算
+  holdUntil = 0
+  setPose(a ? kind : `${kind}_${m.side}`, true)
+  multiSay(kind)
+  let ms = 6000
+  if (a) {
+    const from = a.from ?? 0, to = (a.frames ?? SHEET.frames) - 1
+    playSheet({ ...a, from, to, hold: null, cycle: null, loop: false, keepUrl: true }, framesFor(kind)[0])
+    ms = Math.round((to - from + 1) / (a.fps || SHEET.fps) * 1000)
+  }
+  m.interludeTimer = characterTimeout(() => {
+    if (multi !== m || m.interlude !== kind) return
+    m.interlude = null; m.main = null   // 重新挑：接着演最新的那个
+    exitedFrom = pose; shownAt = 0   // 收尾已经演过了，马上接着干活
+    multiPose()
+  }, ms)
+}
+// 平时：演最近有新动作的那个对话
+function multiAct() {
+  const now = Date.now(), work = multi.live.filter(x => x[2] === 'work')
+  let want
+  if (work.length) {
+    const newest = work.reduce((a, b) => (Number(b[1].ts) > Number(a[1].ts) ? b : a))
+    let main = work.find(x => x[0] === multi.main)
+    if (!main || (main !== newest && now - multi.mainAt >= SESSION_STAY)) { main = newest; multi.main = main[0]; multi.mainAt = now }
+    want = sessionPose(main[1], now)
+  } else {   // 都干完了：开心一下（或者出了错），卡片收走后回待机
+    multi.main = null
+    want = multi.live.some(x => x[2] === 'done') ? 'happy' : multi.live.some(x => x[2] === 'error') ? 'oops' : null
+    if (multi.finished) return
+    multi.finished = !!want
+  }
+  if (work.length) multi.finished = false
+  if (!want) return
+  if (want === pose && !exiting) clearTimeout(pending)   // 又换回来了：排着队的那个不用换了
+  else show(want)
+}
+// 一个对话现在该演什么：和只有一个对话时同样的规矩（见 applyCharState）——听完转思考，工具做完稍等一下再思考，出错叹完气接着想
+function sessionPose(e, now) {
+  const age = now - Number(e.ts || 0) * 1000
+  if (e.pose === 'listening' && age >= LISTEN_TO_THINKING) return 'thinking'
+  if (e.pose === 'oops' && age >= (transientMs('oops') || 4000)) return 'thinking'
+  if (e.pose === 'thinking' && e.event === 'PostToolUse' && age < BACK_TO_THINKING && !NOT_WORKING.has(pose) && !pose.startsWith('busy') && !pose.startsWith('swamped')) return pose
+  return e.pose
 }
 // 不是真的多会话、却在演「忙碌 / 忙不过来」（右键菜单点播）：摆两张示意卡片，不然她对着空气左右看。
 // 卡片跟真的多会话一样亮（忙碌按动画里她看的方向，忙不过来按左右哪张图），换别的姿态就收起（2026-11-24 用户反馈）
@@ -1407,11 +1486,11 @@ function demoFocus() {
   for (const c of demo.cards) c.el.classList.toggle('focus', c.side === side)
 }
 function multiFocus() {
-  for (const c of multi.cards.values()) c.el.classList.toggle('focus', !multi.asking ? c.side === multi.side : c.el.classList.contains('ask'))
+  for (const [sid, c] of multi.cards) c.el.classList.toggle('focus', multi.asking ? c.el.classList.contains('ask') : multi.interlude ? c.side === multi.side : sid === multi.main)
 }
 // 「忙碌」动画里她看哪边：animations.busy.look = [[起, 止, 'left'|'right'], …]（出片后逐帧标的）。看正前方时两边都不亮
 function multiLook() {
-  if (!multi || multi.asking || (pose !== 'busy' && pose !== 'swamped') || !sheet?.img) return
+  if (!multi?.interlude || (pose !== 'busy' && pose !== 'swamped') || !sheet?.img) return
   const look = anim(pose)?.look || []
   const hit = look.find(([a, b]) => sheet.frame >= a && sheet.frame <= b)
   const side = hit ? hit[2] : null
@@ -1421,14 +1500,20 @@ function multiLook() {
 }
 function endMulti() {
   if (!multi) return
-  clearInterval(multi.flipTimer); clearInterval(multi.lookTimer); clearTimeout(multi.recheck); clearTimeout(multi.sayTimer); clearTimeout(multi.chatter)
+  clearInterval(multi.flipTimer); clearInterval(multi.lookTimer); clearTimeout(multi.recheck); clearTimeout(multi.sayTimer); clearTimeout(multi.chatter); clearTimeout(multi.interludeTimer)
+  const blocked = multiBlocked(), finished = multi.finished
   for (const c of multi.cards.values()) { c.el.classList.remove('on'); setTimeout(() => c.el.remove(), 400) }
   $('more').classList.remove('on')
   multi = null
   shownAt = 0
   // 回到只剩的那一个对话的样子（没有就是待机）
   const left = Object.values(currentSessions()).filter(e => sessionKind(e, Date.now() / 1000) === 'work' || sessionKind(e, Date.now() / 1000) === 'ask')
-  show(left.length ? left[0].pose : 'idle', true)
+  const next = left.length ? sessionPose(left[0], Date.now()) : 'idle'
+  if (!blocked && !(finished && !left.length && (pose === 'happy' || pose === 'oops'))) {   // 你点的动作、干完后的开心：演完自己会换回去
+    const same = next === pose
+    show(next, true)
+    if (same) setFx(pose)   // 姿态没换：多会话时收起的特效放回来
+  }
   watchStuck()
   motionMood.attempt()
 }

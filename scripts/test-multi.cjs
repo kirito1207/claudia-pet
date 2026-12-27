@@ -1,0 +1,139 @@
+// Several sessions at once: she acts out the session with the newest action (its card is lit) and plays 忙碌 / 忙不过来 only as interludes.
+// Time is simulated (page.clock), so a minute of work takes a moment.
+const { chromium } = require('playwright')
+const path = require('path')
+const { pathToFileURL } = require('url')
+const assert = require('assert/strict')
+const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
+
+;(async () => {
+  const browser = await chromium.launch(launchOptions)
+  const info = pageCharacter()
+  const open = async (animations = true) => {
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 380, height: 362 } })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    await page.clock.install()
+    await page.addInitScript(() => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 200); window.cancelAnimationFrame = id => clearTimeout(id) })   // frame by frame, simulating a minute takes a minute
+    await page.goto(pathToFileURL(path.join(root, 'web/index.html')).href)
+    await page.evaluate(info => init({ characters: { claude: info } }), animations ? info : { ...info, videos: {} })
+    await page.clock.runFor(1000)
+    await page.evaluate(() => {
+      setBehavior({ idleEnabled: false, clickBounce: false }); setPose('idle', true); Math.random = () => .5   // 45 s between interludes
+      window.log = []
+      const keep = setPose
+      window.setPose = (p, i) => { if (p !== pose) log.push([Date.now(), p]); return keep(p, i) }
+      window.put = (sid, pose, event = 'PreToolUse') => setSessionStates('claude', [{ sid, pose, event, ts: Date.now() / 1000 }])
+      window.lit = () => multi ? [...multi.cards].filter(([, c]) => c.el.classList.contains('focus')).map(([sid]) => sid) : null
+      window.take = () => { const t = log[0]?.[0]; return log.splice(0).map(([at, p]) => [p, at - t]) }
+    })
+    return { page, errors, run: ms => page.clock.runFor(ms), pose: () => page.evaluate(() => pose), lit: () => page.evaluate(() => lit()),
+      put: async (...a) => { await page.clock.runFor(10); await page.evaluate(a => put(...a), a) },   // never two with the same time
+      take: () => page.evaluate(() => take()) }
+  }
+  const close = async t => { assert.deepEqual(t.errors, []); await t.page.close() }
+
+  const parts = [
+    async function interludesAndActs() {
+      const t = await open()
+      await t.put('a', 'reading'); await t.run(200)
+      assert.equal(await t.page.evaluate(() => multi), null, 'one session is not multi-session')
+      await t.put('b', 'writing'); await t.run(200)
+      assert.equal(await t.pose(), 'busy', 'the second session starts one busy interlude')
+      await t.run(5000)
+      assert.equal(await t.pose(), 'busy', 'the interlude plays to its end (5.4 s)')
+      await t.run(1000)
+      assert.equal(await t.pose(), 'writing', 'then she acts out the session with the newest action')
+      assert.deepEqual(await t.lit(), ['b'])
+      await t.put('a', 'searching'); await t.run(5000)
+      assert.equal(await t.pose(), 'writing', 'another session has to wait until this one had 8 s')
+      await t.run(4000)
+      assert.equal(await t.pose(), 'searching'); assert.deepEqual(await t.lit(), ['a'])
+      await t.put('a', 'running'); await t.run(6000)   // she finishes the clip of the last action first
+      assert.equal(await t.pose(), 'running', 'she follows the next action of the same session')
+
+      await t.take(); await t.put('c', 'reading'); await t.run(200)
+      assert.equal(await t.pose(), 'swamped', 'the third session starts one swamped interlude')
+      await t.run(8000)
+      assert.equal(await t.pose(), 'reading')
+      await close(t)
+    },
+    async function aLongTime() {
+      const t = await open()
+      await t.put('a', 'reading'); await t.put('b', 'writing'); await t.put('c', 'running'); await t.run(8000)
+      // Work goes on for a minute: the interlude comes back once in a while, real actions fill the rest
+      await t.take()
+      let busy = 0
+      for (let i = 0; i < 60; i++) {
+        await t.put('abc'[i % 3], ['reading', 'writing', 'running'][i % 3]); await t.run(1000)
+        if (await t.pose() === 'swamped') busy++
+      }
+      const seen = (await t.take()).map(([p]) => p)
+      assert.equal(seen.filter(p => p === 'swamped').length, 1, `one interlude in this minute: ${seen}`)
+      assert.ok(busy >= 6 && busy <= 8, `the interlude took ${busy} s`)
+      assert.ok(new Set(seen).size === 4 && !seen.includes('idle'), `real actions in between: ${seen}`)
+      assert.ok(seen.length <= 10, `she must not jump between sessions: ${seen}`)
+
+      // Back to two, then three again right away: no new interlude
+      await t.put('c', 'happy', 'Stop'); await t.run(5000); await t.take()
+      await t.put('c', 'reading'); await t.put('a', 'writing'); await t.put('b', 'running'); await t.run(10000)
+      assert.ok(!(await t.take()).some(([p]) => p === 'swamped' || p === 'busy'), 'the count going up and down must not repeat the interlude')
+      await close(t)
+    },
+    async function askingAndClicks() {
+      const t = await open()
+      await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(1000)
+      await t.put('b', 'asking', 'Notification'); await t.run(100)
+      assert.equal(await t.pose(), 'asking', 'a question interrupts the interlude'); assert.deepEqual(await t.lit(), ['b'])
+      await t.run(20000); assert.equal(await t.pose(), 'asking', 'and stays until it is answered')
+      await t.put('b', 'running'); await t.put('a', 'reading'); await t.run(10000)
+      assert.ok(['running', 'reading'].includes(await t.pose()), 'then she works again')
+      // A click is played out, not covered by the sessions
+      await t.page.evaluate(() => { window.pickClickPose = () => 'pat'; handleClick('pat') }); await t.run(100)
+      assert.equal(await t.pose(), 'pat')
+      await t.put('a', 'writing'); await t.put('b', 'searching'); await t.run(2000)
+      assert.equal(await t.pose(), 'pat', 'work covered the click reaction')
+      await t.take(); await t.run(12000)
+      const after = (await t.take()).map(([p]) => p)
+      assert.ok(['writing', 'searching', 'thinking'].includes(after[0]), `work goes on right after the click reaction: ${after}`)
+      await close(t)
+    },
+    async function thinkingErrorsAndTheEnd() {
+      const t = await open()
+      await t.put('a', 'reading'); await t.put('b', 'listening', 'UserPromptSubmit'); await t.run(9000)
+      assert.equal(await t.pose(), 'thinking', 'a new prompt turns into thinking')
+      await t.put('b', 'oops', 'PostToolUse'); await t.run(3000)
+      assert.equal(await t.pose(), 'oops', 'a failed tool shows')
+      await t.run(8000); assert.equal(await t.pose(), 'thinking', 'and she gets over it')
+      // One session ends: its card gets the tick, she stays with the other
+      await t.put('b', 'happy', 'Stop'); await t.run(3000)
+      assert.equal(await t.pose(), 'reading')
+      assert.equal(await t.page.evaluate(() => multi.cards.get('b').el.classList.contains('done')), true)
+      await t.run(3000)
+      assert.equal(await t.page.evaluate(() => multi), null); assert.equal(await t.pose(), 'reading')
+      // Both end together: happy to the end of the clip, then idle
+      await t.put('b', 'running'); await t.run(7000); await t.put('a', 'writing'); await t.run(1000); await t.take()
+      await t.put('a', 'happy', 'Stop'); await t.put('b', 'happy', 'Stop'); await t.run(15000)
+      assert.deepEqual((await t.take()).map(([p]) => p), ['happy', 'idle'])
+      assert.equal(await t.page.evaluate(() => multi), null)
+      await close(t)
+    },
+    async function characterWithoutAnimations() {
+      const t = await open(false)
+      await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(5500)
+      const seen = (await t.take()).map(([p]) => p)
+      assert.deepEqual([...new Set(seen)].sort(), ['busy_left', 'busy_right'], 'still images swap sides during the interlude')
+      await t.run(3000); assert.equal(await t.pose(), 'writing')
+      await t.take()
+      await t.run(10000); assert.ok(!(await t.take()).some(([p]) => p.startsWith('busy')), 'the interlude went on after its time')
+      await close(t)
+    },
+  ]
+  try {
+    const results = await Promise.allSettled(parts.map(f => f()))
+    const failed = results.map((r, i) => [parts[i].name, r]).filter(([, r]) => r.status === 'rejected')
+    for (const [name, r] of failed) console.error(`${name}: ${r.reason.stack}`)
+    if (failed.length) process.exitCode = 1
+    else console.log('PASS: with several sessions she acts out the one with the newest action and plays the busy clips only as interludes; questions, clicks, errors and the end')
+  } finally { await browser.close() }
+})().catch(e => { console.error(e); process.exit(1) })
