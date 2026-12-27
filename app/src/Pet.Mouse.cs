@@ -90,8 +90,32 @@ namespace Claudia
                 ui.BeginInvoke(new Action(menu.Dispose));
             };
             openMenu = menu;
-            menu.Show(Forms.Cursor.Position);
+            OpenMenu(menu, Forms.Cursor.Position);
         }
+
+        /// <summary>弹出菜单，并且不让菜单（含子菜单）附属于她的窗口。点过她以后，WinForms 会把她的窗口当成菜单的属主；
+        /// 菜单一置顶，系统就可能把属主挪到 Claude 窗口下面，菜单开多久她就不见多久（2026-12-27，刚装完第一次右键）。改挂到一个看不见的窗口上</summary>
+        static void OpenMenu(Forms.ContextMenuStrip menu, System.Drawing.Point at)
+        {
+            if (menuOwner == null)
+            {
+                menuOwner = new Forms.NativeWindow();
+                menuOwner.CreateHandle(new Forms.CreateParams { Style = unchecked((int)0x80000000) /* WS_POPUP */, ExStyle = Native.WS_EX_TOOLWINDOW });
+            }
+            void Detach(Forms.ToolStripDropDown d)
+            {
+                d.VisibleChanged += (_, __) => { if (d.Visible) SetOwner(d.Handle, menuOwner.Handle); };   // 这时属主已经定了、还没置顶
+                foreach (var i in d.Items.OfType<Forms.ToolStripDropDownItem>()) if (i.HasDropDownItems) Detach(i.DropDown);
+            }
+            Detach(menu);
+            menu.Show(at);
+        }
+        static Forms.NativeWindow menuOwner;
+        static void SetOwner(IntPtr window, IntPtr owner)
+        {
+            if (IntPtr.Size == 8) SetWindowLongPtr(window, -8 /* GWLP_HWNDPARENT */, owner); else Native.SetWindowLong(window, -8, owner.ToInt32());
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetWindowLongPtr(IntPtr h, int index, IntPtr value);
 
         /// <summary>开着的右键菜单：藏起来（全屏、快捷键）时一起关掉，不然桌宠藏了、菜单还单独挂在屏幕上</summary>
         Forms.ContextMenuStrip openMenu;

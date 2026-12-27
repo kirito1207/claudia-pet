@@ -264,6 +264,29 @@ namespace Claudia
             finally { Store.Settings = oldSettings; }
             Console.WriteLine("PASS: toggling the text moves a pet in the Claude window to the new floor when the report comes, saves the follow offset, and re-placing from the offsets keeps the height");
         }
+        // Once the pet window has been clicked, WinForms makes it the owner of her right-click menu, and Windows may push it below the Claude window when the menu goes topmost
+        public static void TestMenuOwner()
+        {
+            using (var host = new DirectHost("test", 200, 200))
+            using (var menu = new System.Windows.Forms.ContextMenuStrip())
+            {
+                var sub = new System.Windows.Forms.ToolStripMenuItem("sub");
+                sub.DropDownItems.Add("item"); menu.Items.Add(sub);
+                host.Show();
+                SetActiveWindow(host.Handle);   // what a click on her does
+                OpenMenu(menu, new Point(-3000, -3000));
+                sub.ShowDropDown();
+                foreach (System.Windows.Forms.ToolStripDropDown d in new[] { menu, sub.DropDown })
+                {
+                    Check(d.Visible && (Native.GetWindowLong(d.Handle, Native.GWL_EXSTYLE) & 0x8) != 0, "The menu did not open topmost");
+                    for (var o = OwnerOf(d.Handle, 4); o != IntPtr.Zero; o = OwnerOf(o, 4)) Check(o != host.Handle, "The pet window owns her " + (d == menu ? "menu" : "submenu"));
+                }
+                menu.Close();
+            }
+            Console.WriteLine("PASS: the right-click menu and its submenus are not owned by the pet window");
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindow")] static extern IntPtr OwnerOf(IntPtr h, uint cmd);
         sealed class FakeClaude : System.Windows.Forms.Form
         {
             protected override bool ShowWithoutActivation => true;
@@ -988,7 +1011,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
         }

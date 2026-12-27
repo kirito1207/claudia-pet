@@ -484,7 +484,8 @@ namespace Claudia
                 var prev = GetWindow(claude, 3);   // GW_HWNDPREV：紧挨在 Claude 上面的那个窗口
                 var after = IntPtr.Zero;           // HWND_TOP：普通窗口里的最上面
                 if (prev != IntPtr.Zero && (Native.GetWindowLong(prev, -20) & 0x8) == 0) after = prev;   // 0x8 = WS_EX_TOPMOST
-                Native.SetWindowPos(pet, after, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | (async ? 0x4000u : 0));   // NOSIZE | NOMOVE | NOACTIVATE (| ASYNCWINDOWPOS)
+                // NOOWNERZORDER：右键菜单算她窗口的附属窗口，菜单开着时不带这个，系统说成功、其实不挪她（2026-12-27 实测）
+                Native.SetWindowPos(pet, after, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200 | (async ? 0x4000u : 0));   // NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER (| ASYNCWINDOWPOS)
             }
             // ---- 显示器工作区（桌面模式用）：按物理像素，和窗口位置同一套坐标 ----
             [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
