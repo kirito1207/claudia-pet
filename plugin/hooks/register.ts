@@ -40,14 +40,23 @@ function heartbeat($: EngineInterface): void {
 // 桌宠认「你正在看哪个会话」用的：title 和 Claude 桌面端窗口标题对（桌面端、Orca 里引擎不知道窗口焦点）；
 // focus 是终端版的窗口焦点（引擎的 focus，知道时才写），ts 是最后一次变化（秒）。认终端焦点的办法来自 sov1n14 的 PR #12
 type View = { title?: string; focus?: { state: 'focused' | 'blurred'; ts: number } }
-// 会话文件排队写，轮到时写当时最新的：只改 title / focus 的那次和动作变化差不多同时来时，不会把旧动作盖回去
-function writeSession($: EngineInterface, m: Mirror, sid: string): Promise<void> {
-  m.writing = m.writing.then(() => write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, ...m.session, ...m.view })).catch(() => {})
+// 状态文件排队写，轮到时写当时最新的：先发生的事写得慢，也不会把后来的动作盖回去。
+// claude-state.json 是所有会话共用的，只在这个会话的动作真的变了时写；只变 title / focus 时只写会话自己的文件
+function flush($: EngineInterface, m: Mirror): Promise<void> {
+  m.writing = m.writing.then(async () => {
+    let sid = ''
+    try { sid = await $.session.id() } catch {}
+    const shared = m.unshared; m.unshared = undefined
+    await Promise.allSettled([
+      shared && write($, 'claude-state.json', { ...shared, sid, noticeV: 1 }),
+      sid && write($, `claude-session-${encodeURIComponent(sid)}.json`, { sid, ...m.session, ...m.view }),
+    ])
+  }).catch(() => {})   // 写不了就算了：不能影响 Claude
   return m.writing
 }
-async function setView($: EngineInterface, m: Mirror, view: View): Promise<void> {
+function setView($: EngineInterface, m: Mirror, view: View): Promise<void> {
   m.view = view
-  try { if (m.session) await writeSession($, m, await $.session.id()) } catch {}
+  return m.session ? flush($, m) : Promise.resolve()
 }
 function setTitle($: EngineInterface, m: Mirror, title: string | undefined): Promise<void> {
   return title === m.view.title ? Promise.resolve() : setView($, m, { ...m.view, title })
@@ -80,17 +89,11 @@ function setFocus($: EngineInterface, m: Mirror, value: unknown): Promise<void> 
   const focus = value === 'focused' || value === 'blurred' ? { state: value, ts: now() } as const : undefined
   return focus?.state === m.view.focus?.state ? Promise.resolve() : setView($, m, { ...m.view, focus })
 }
-async function setState($: EngineInterface, m: Mirror, state: State): Promise<void> {
-  try {
-    heartbeat($)
-    let sid = ''
-    try { sid = await $.session.id() } catch {}
-    m.session = { pose: state.pose, event: state.event, ts: state.ts }
-    await Promise.allSettled([
-      write($, 'claude-state.json', { ...state, sid, noticeV: 1 }),
-      sid && writeSession($, m, sid),
-    ])
-  } catch {}   // 写不了就算了：不能影响 Claude
+function setState($: EngineInterface, m: Mirror, state: State): Promise<void> {
+  heartbeat($)
+  m.unshared = state
+  m.session = { pose: state.pose, event: state.event, ts: state.ts }
+  return flush($, m)
 }
 
 // Durable per-session notifications avoid losing a short-lived state between pet polls.
@@ -117,7 +120,11 @@ async function ensurePet($: EngineInterface): Promise<void> {
   lastEnsure = Date.now()
   const local = await $.env.get('LOCALAPPDATA')
   const home = local ? undefined : await $.env.get('HOME')
+  // 插件就在程序目录里：先叫旁边那个（解压到哪个文件夹都行），没有再找默认位置
+  let beside = ''
+  try { if (local) beside = $.plugin.root.replace(/[\\/]+[^\\/]+[\\/]*$/, '\\claudia-pet.exe') } catch {}
   const exe = (await $.env.get('CLAUDIA_EXE'))
+    || (beside && await $.fs.exists(beside).catch(() => false) ? beside : '')
     || (local ? `${local}\\Programs\\claudia-pet\\claudia-pet.exe` : home ? `${home}/.local/bin/claudia-pet` : '')
   if (!exe || !(await $.fs.exists(exe))) return
   await $.process.run([exe, '--ensure'], { timeoutMs: 10_000 })
@@ -159,7 +166,7 @@ const now = () => Date.now() / 1000
 type Shown = { pose: string; event: string; tool: string }
 type Mirror = {
   last: Shown                      // 这个会话最近一次写的动作
-  asked?: Shown                    // 因为在等你而举手时，举手之前的动作；写了别的动作就清掉
+  asked?: Shown                    // 因为在等你而举手时，答完该回到的动作：举手之前的，或等的时候别的工具带来的
   mainBusy: boolean                // 主对话这一轮还在干活
   compacting: boolean              // 手动 /compact 正在压（command.run 那条路在演）
   subagents: Map<string, number>   // agentId → 最后一次动静（秒）
@@ -167,7 +174,10 @@ type Mirror = {
   view: View
   scan: { path: string; at: number; ms: number }   // 会话记录看到哪了（找名字用）
   session?: { pose: string; event: string; ts: number }   // 会话文件里现在该是什么动作
+  unshared?: State                 // 还没写进 claude-state.json 的动作
   writing: Promise<void>
+  waiting: boolean                 // 引擎说正在等你授权 / 填写（session.state），它说不等了才算完
+  questions: number                // 还没回答的 AskUserQuestion
 }
 // session.state 说「在等你」时，哪几种算她该举手。目标提议、worker 请求不算；「dialog open」没有说明包不包括你自己打开的面板，
 // 算进来可能会误弹「需要你确认」，也不算
@@ -194,7 +204,9 @@ async function liveSubagents($: EngineInterface, m: Mirror): Promise<number> {
   return m.subagents.size
 }
 
+// 正等着你的时候，同时在跑的别的工具、子代理的动作只记下，不把举着的手放下；答完再演
 function put($: EngineInterface, m: Mirror, state: State): Promise<void> {
+  if ((m.waiting || m.questions > 0) && state.pose !== 'asking') { m.asked = { pose: state.pose, event: state.event, tool: state.tool }; return Promise.resolve() }
   m.last = { pose: state.pose, event: state.event, tool: state.tool }
   m.asked = undefined
   return setState($, m, state)
@@ -212,9 +224,10 @@ async function ask($: EngineInterface, m: Mirror): Promise<void> {
 // 压缩上下文：压的时候演「整理记忆」。手动的压完这一轮就结束了，自己收尾；自动的压完接着干活。压缩出错也要收尾
 async function compactPose<T>($: EngineInterface, m: Mirror, manual: boolean, run: () => Promise<T>): Promise<T> {
   await put($, m, { pose: 'compact', event: 'PreCompact', tool: '', ts: now() })
-  try { return await run() } finally {
+  let ok = false
+  try { const r = await run(); ok = true; return r } finally {
     await put($, m, manual
-      ? { pose: 'happy', event: 'Stop', tool: '', ts: now() }
+      ? { pose: ok ? 'happy' : 'idle', event: 'Stop', tool: '', ts: now() }
       : { pose: 'thinking', event: 'PostCompact', tool: '', ts: now() })
   }
 }
@@ -225,7 +238,8 @@ export const register: Register = on => {
   // 主对话这一轮结束、子代理还在跑，就重新派活；子代理全结束、主对话也闲着，回待机（桌宠先演派活的收尾）。
   // 子代理的每一步只在主对话闲着时才写派活，不然主对话读文件、子代理又写派活，她会来回切。
   // 没收到结束事件的子代理还在不在跑，见 liveSubagents
-  const m: Mirror = { last: { pose: 'idle', event: 'SessionStart', tool: '' }, mainBusy: false, compacting: false, subagents: new Map(), running: new Map(), view: {}, scan: { path: '', at: 0, ms: 0 }, writing: Promise.resolve() }
+  const m: Mirror = { last: { pose: 'idle', event: 'SessionStart', tool: '' }, mainBusy: false, compacting: false, subagents: new Map(), running: new Map(), view: {}, scan: { path: '', at: 0, ms: 0 },
+    writing: Promise.resolve(), waiting: false, questions: 0 }
 
   // 会话标题：启动时、你每次发消息时 Claude Code 会报；新会话的第一轮不报，靠 findTitle
   on('classic.SessionStart', async ($, e, next) => { await setTitle($, m, e.session_title); return next(e) })
@@ -233,7 +247,7 @@ export const register: Register = on => {
   on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => { void setFocus($, m, e.value).catch(() => {}); return next(e) })
 
   on('session.start', async ($, e, next) => {
-    m.mainBusy = m.compacting = false; m.subagents.clear(); m.running.clear()
+    m.mainBusy = m.compacting = m.waiting = false; m.questions = 0; m.subagents.clear(); m.running.clear()
     void ensurePet($).catch(() => {})
     try { await setFocus($, m, (await $.state.get({ plugin: 'engine', key: 'focus' })).value) } catch {}
     await put($, m, { pose: 'idle', event: 'SessionStart', tool: '', ts: now() })
@@ -250,7 +264,7 @@ export const register: Register = on => {
     if (e.command?.name === 'compact') return next(e)   // 动作由下面的 command.run 管；它后面没有 turn.complete，当成干活就一直收不了尾
     void ensurePet($).catch(() => {})
     tools = 0
-    m.mainBusy = true
+    m.mainBusy = true; m.waiting = false; m.questions = 0
     await put($, m, { pose: 'listening', event: 'UserPromptSubmit', tool: '', ts: now() })
     try { $.clock.after(1500, () => { void findTitle($, m).catch(() => {}) }) } catch {}
     return next(e)
@@ -275,7 +289,10 @@ export const register: Register = on => {
     if (e.tool.toLowerCase() === 'askuserquestion') await notify($, 'waiting')
     await put($, m, { pose: poseForTool(e.tool), event: 'PreToolUse', tool: e.tool, ts: now() })
     void findTitle($, m).catch(() => {})
-    const r = await next(e)
+    const question = e.tool.toLowerCase() === 'askuserquestion'
+    if (question) m.questions += 1
+    let r
+    try { r = await next(e) } finally { if (question) m.questions = Math.max(0, m.questions - 1) }
     const failed = 'deny' in r && r.deny !== undefined ? true : r.isError === true
     await put($, m, { pose: failed ? 'oops' : 'thinking', event: 'PostToolUse', tool: e.tool, ts: now() })
     return r
@@ -291,7 +308,8 @@ export const register: Register = on => {
     const pose = e.reason === 'answer' ? (tools >= BIG_JOB_TOOLS ? 'proud' : 'happy') : e.reason === 'aborted' ? 'surprised' : 'oops'
     const live = await liveSubagents($, m)
     tools = 0
-    m.mainBusy = false
+    m.mainBusy = false; m.questions = 0
+    if (live === 0) m.waiting = false   // 还有子代理在跑：等你的可能是它，等引擎说不等了
     if (live > 0) {   // 主对话这一轮完了、子代理还在跑：先演完成（after），再重新派活
       const ts = now()
       await put($, m, { pose: 'delegating', event: 'Stop', tool: '', ts, after: pose, afterTs: ts })
@@ -312,8 +330,11 @@ export const register: Register = on => {
   // 你答完、又忙起来：主对话在干活就回到举手之前的动作，不然回派活 / 待机。变闲时主对话那一轮还没收尾的，交给 turn.complete
   on('session.state', async ($, e, next) => {
     if (e.status === 'waiting') {
-      if (ASKING_WAITS.has(e.waitingFor ?? '')) await ask($, m)
-    } else if (m.asked && m.mainBusy) {
+      if (ASKING_WAITS.has(e.waitingFor ?? '')) { m.waiting = true; await ask($, m) }
+      return next(e)
+    }
+    m.waiting = false
+    if (m.asked && m.mainBusy) {
       if (e.status === 'busy') await put($, m, { ...m.asked, ts: now() })
     } else if (m.asked) {
       const pose = await liveSubagents($, m) > 0 ? 'delegating' : 'idle'

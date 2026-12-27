@@ -182,6 +182,20 @@ def run_js(view, code):
         store.log("JS 出错: " + str(e))
 
 
+def canvas_size(o):
+    """setSizes 交回的画布 {w, h, foot}。网页给的是 JSON 字符串（Windows 版也这么收），eval_js 只解了外面一层，这里再解一层。
+    看不懂的返回 None，并记进日志：默默用旧尺寸的话，画面和能点到的地方会对不上"""
+    try:
+        d = json.loads(o) if isinstance(o, str) else o
+        w, h, foot = float(d["w"]), float(d["h"]), float(d["foot"])
+        if w > 0 and h > 0 and foot >= 0:
+            return w, h, foot
+    except (KeyError, TypeError, ValueError):
+        pass
+    store.log(f"文字大小：看不懂网页交回的画布 {o!r}")
+    return None
+
+
 def eval_js(view, code, callback):
     """执行脚本并把结果（JSON 能表示的值）交给 callback；出错交 None。
     结果先在网页里 JSON.stringify 再取回，和原来 WebKitGTK 版一样拿到的是普通的 dict / list / 数字"""

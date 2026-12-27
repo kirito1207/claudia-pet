@@ -1295,11 +1295,9 @@ class Pet:
         def got(o):
             if request != self.size_request:
                 return
-            if isinstance(o, dict):
-                try:
-                    self.page_w, self.page_h, self.page_foot = float(o["w"]), float(o["h"]), float(o["foot"])
-                except (KeyError, TypeError, ValueError):
-                    pass
+            size = web.canvas_size(o) if self.ready else None
+            if size:
+                self.page_w, self.page_h, self.page_foot = size
             goal, self.pending_target = getattr(self, "pending_target", None), None
             if goal is not None:
                 self.animate_scale(goal)

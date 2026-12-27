@@ -92,7 +92,7 @@ def has(key):
     return _text(key) is not None
 
 
-def t(key, **values):
+def t(key, /, **values):   # 「/」：文案里可以有叫 {key} 的占位（菜单里的快捷键）
     text = _text(key)
     if text is None:
         return key

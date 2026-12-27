@@ -161,6 +161,64 @@ const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
       assert.deepEqual(await t.lit(), ['b'])
       await close(t)
     },
+    // the shell sends each session's state first, then the file all sessions share
+    async function pettedThenASecondSession() {
+      for (const first of ['pat', 'session']) {
+        const t = await open()
+        const both = (sid, pose, event = 'PreToolUse') => t.page.clock.runFor(10).then(() => t.page.evaluate(([sid, pose, event]) => {
+          put(sid, pose, event); applyCharState('claude', { sid, pose, event, ts: Date.now() / 1000 }) }, [sid, pose, event]))
+        const pat = () => t.page.evaluate(() => showNow('pat'))
+        await both('a', 'running'); await t.run(2000)
+        if (first === 'pat') { await pat(); await t.run(500); await both('b', 'reading') } else { await both('b', 'reading'); await t.run(7000); await pat(); await t.run(500) }
+        assert.equal(await t.pose(), 'pat', 'her reaction to a click is played')
+        for (let i = 0; i < 16; i++) { await t.run(1000); await both('b', i % 2 ? 'writing' : 'reading') }
+        await both('b', 'writing'); await t.run(6000)
+        assert.equal(await t.pose(), 'writing', `${first} first: she stayed in the petting pose`)
+        await close(t)
+      }
+      // a question during the petting comes at once, and stays
+      const t = await open()
+      await t.put('a', 'running'); await t.page.evaluate(() => showNow('pat')); await t.run(300); await t.put('b', 'asking', 'Notification'); await t.run(200)
+      assert.equal(await t.pose(), 'asking'); await t.run(15000); assert.equal(await t.pose(), 'asking')
+      await close(t)
+    },
+    async function oneSessionWaitsWhileOthersCome() {
+      const t = await open()
+      const both = (sid, pose, event = 'PreToolUse') => t.page.clock.runFor(10).then(() => t.page.evaluate(([sid, pose, event]) => {
+        put(sid, pose, event); applyCharState('claude', { sid, pose, event, ts: Date.now() / 1000 }) }, [sid, pose, event]))
+      await both('a', 'running'); await t.run(3000); await both('a', 'asking', 'Notification'); await t.run(6000)
+      assert.equal(await t.pose(), 'asking')
+      await both('b', 'idle', 'SessionStart'); await t.run(13000)
+      assert.equal(await t.pose(), 'asking', 'an empty new session lowered her hand')
+      // b works and finishes; a still waits; petting her ends in the raised hand, also after more than 3 minutes
+      await both('b', 'reading'); await t.run(4000); await both('b', 'happy', 'Stop'); await t.run(20000)
+      assert.equal(await t.pose(), 'asking')
+      await t.run(180000); await t.page.evaluate(() => showNow('pat')); await t.run(500); assert.equal(await t.pose(), 'pat')
+      await t.run(15000); assert.equal(await t.pose(), 'asking', 'petting her lowered her hand')
+      // answered: she goes on with a, and a new empty session does not stop that
+      await both('a', 'running'); await t.run(10000); assert.equal(await t.pose(), 'running')   // she lowers her hand first
+      await both('c', 'idle', 'SessionStart'); await t.run(6000); assert.equal(await t.pose(), 'running', 'an empty new session stopped the work of the other one')
+      await both('a', 'happy', 'Stop'); await t.run(20000); assert.equal(await t.pose(), 'idle')
+      // the older plugin names no session: its state is taken as it is
+      await t.put('a', 'asking', 'Notification')
+      await t.page.evaluate(() => applyCharState('claude', { pose: 'running', event: 'PreToolUse', ts: Date.now() / 1000 })); await t.run(10000)
+      assert.equal(await t.pose(), 'running')
+      await close(t)
+    },
+    async function fiveSessions() {
+      const t = await open()
+      const cards = () => t.page.evaluate(() => [...multi.cards.keys()])
+      for (const sid of ['a', 'b', 'c', 'd']) await t.put(sid, 'reading')
+      await t.put('e', 'writing', 'PreToolUse'); await t.run(200)
+      assert.equal(await t.page.evaluate(() => $('more').textContent), '+1')
+      await t.run(9000); await t.put('e', 'writing'); await t.run(9000)
+      assert.equal(await t.pose(), 'writing'); assert.deepEqual(await t.lit(), ['e'], 'the session she acts out has no lit card')
+      assert.equal((await cards()).length, 4)
+      const out = await t.page.evaluate(() => multi.order[4])
+      await t.put(out, 'asking', 'Notification'); await t.run(300)
+      assert.equal(await t.pose(), 'asking'); assert.deepEqual(await t.lit(), [out], 'the session that asks has no lit card')
+      await close(t)
+    },
     async function characterWithoutAnimations() {
       const t = await open(false)
       await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(5500)

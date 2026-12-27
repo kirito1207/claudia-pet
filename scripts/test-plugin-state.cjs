@@ -143,7 +143,7 @@ Date.now = () => clock;
   assert.equal(await during('session.compact', { trigger: 'auto', agentId: 'sub' }), '');
   assert.equal(await during('session.compact', { trigger: 'precompute' }), '');
   await assert.rejects(handlers['command.run']($, { command: 'compact', args: '' }, async () => { throw Error('compact failed'); }), /compact failed/);
-  await flush(); assert.equal(main().pose, 'happy', 'a failed /compact left her compacting');
+  await flush(); assert.equal(main().pose, 'idle', 'a failed /compact must end the pose, and is nothing to be happy about');
   // the engine may raise prompt.submit for it as well: must not count as a running turn
   assert.equal(await during('prompt.submit', { command: { name: 'compact', args: '' } }), '');
   await send('tool.call', { tool: 'Grep', agentId: 'sub' }); assert.equal(main().pose, 'delegating', '/compact left the main turn busy');
@@ -192,6 +192,73 @@ Date.now = () => clock;
     $.session.info = async () => { throw Error('no info'); }; clock += 6000;
     await send('tool.call', { tool: 'Read' }); assert.equal(own().title, '改了名'); assert.equal(own().pose, 'thinking');
     $.fs.read = readFile;
+  }
+
+  // ---- waiting on the person: only the answer lowers her hand ----
+  {
+    const own = () => read('claude-session-session-a.json');
+    const both = () => [main().pose, own().pose];
+    const waiting = () => send('session.state', { status: 'waiting', waitingFor: 'permission prompt' });
+    await send('session.start', {}); await send('prompt.submit', {});
+    // a parallel tool returns, and another one starts, while Bash waits for permission
+    const readDone = await pending('Read'), bashDone = await pending('Bash');
+    await waiting(); await send('classic.Notification', { notification_type: 'permission_prompt' });
+    assert.deepEqual(both(), ['asking', 'asking']);
+    await readDone(); assert.deepEqual(both(), ['asking', 'asking'], 'a parallel tool lowered her hand');
+    const editDone = await pending('Edit'); assert.deepEqual(both(), ['asking', 'asking']);
+    await send('session.state', { status: 'busy' }); assert.deepEqual(both(), ['writing', 'writing'], 'after the answer she does what goes on now');
+    await editDone(); await bashDone();
+    // a question, with a parallel tool; answered by the tool's own return, with or without session.state
+    const askDone = await pending('AskUserQuestion'), grepDone = await pending('Grep');
+    assert.equal(main().pose, 'asking'); await grepDone(); assert.equal(main().pose, 'asking');
+    await askDone(); assert.equal(main().pose, 'thinking');
+    // the main turn is over; one background subagent waits, another one works
+    const one = await pending('Bash', 'one'), two = await pending('Read', 'two');
+    await send('turn.complete', { reason: 'answer' }); assert.equal(main().pose, 'delegating');
+    await waiting(); await two(); await (await pending('Grep', 'two'))();
+    assert.equal(main().pose, 'asking', 'another subagent lowered her hand');
+    await send('session.state', { status: 'busy' }); assert.equal(main().pose, 'delegating');
+    await one(); await send('turn.complete', { agentId: 'one' }); await send('turn.complete', { agentId: 'two' }); assert.equal(main().pose, 'idle');
+    // interrupted at the prompt: the end of the turn always lowers it
+    await send('prompt.submit', {}); const cut = await pending('Bash'); await waiting();
+    await send('turn.complete', { reason: 'aborted' }); assert.equal(main().pose, 'surprised'); await cut();
+    // engines without session.state keep the old rule: the next action lowers it
+    await send('prompt.submit', {}); await send('classic.Notification', { notification_type: 'permission_prompt' }); assert.equal(main().pose, 'asking');
+    await send('tool.call', { tool: 'Read' }); assert.equal(main().pose, 'thinking');
+
+    // a slow first write, or a slow session id, must not bring the older state back
+    for (const slow of ['write', 'id']) {
+      await send('prompt.submit', {}); const done = await pending('Bash');
+      const { write } = $.fs, { id } = $.session; let release;
+      const once = async () => { if (!release) await new Promise(r => { release = r; }); };
+      if (slow === 'write') $.fs.write = async (p, s) => { if (p.endsWith('claude-state.json')) await once(); return write(p, s); };
+      else $.session.id = async () => { await once(); return id(); };
+      const first = waiting(); await flush(); const second = send('session.state', { status: 'busy' }); await flush();
+      release(); await first; await second; await flush();
+      $.fs.write = write; $.session.id = id;
+      assert.deepEqual(both(), ['running', 'running'], `late ${slow}: her hand went up again after the answer`);
+      await done();
+    }
+  }
+
+  // ---- which program is started: the one next to the plugin, then the default place ----
+  {
+    const started = []; const get = $.env.get, exists = $.fs.exists;
+    let there = [];
+    $.env.get = async key => key === 'LOCALAPPDATA' ? 'L' : key === 'CLAUDIA_EXE' ? override : get(key);
+    let override;
+    $.fs.exists = async p => there.includes(p);
+    $.process = { run: async a => { started.push(a[0]); } };
+    const usual = 'L\\Programs\\claudia-pet\\claudia-pet.exe', mine = 'D:\\pets\\my claudia\\claudia-pet.exe';
+    const go = async () => { clock += 120_000; await send('session.start', {}); return started.pop(); };
+    $.plugin = { root: 'D:\\pets\\my claudia\\plugin' };
+    there = [mine, usual]; assert.equal(await go(), mine, 'an older copy in the default place was started');
+    there = [mine]; assert.equal(await go(), mine);
+    there = [usual]; assert.equal(await go(), usual);
+    there = []; assert.equal(await go(), undefined);
+    override = 'X.exe'; there = ['X.exe', mine]; assert.equal(await go(), 'X.exe'); override = undefined;
+    $.plugin = undefined; there = [usual]; assert.equal(await go(), usual);
+    $.env.get = get; $.fs.exists = exists;
   }
 
   Date.now = realNow;

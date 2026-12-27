@@ -11,11 +11,17 @@
 
 param([switch]$Connect)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\own-folder.ps1')
 $src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\dist\claudia-pet'))
 $dst = Join-Path $env:LOCALAPPDATA 'Programs\claudia-pet'
 if (-not (Test-Path (Join-Path $src 'claudia-pet.exe'))) { throw "dist\claudia-pet not found; run scripts\build.ps1 first" }
 if ($Connect -and -not (Test-Path -LiteralPath (Join-Path $src '.claudia-pet-build-output') -PathType Leaf)) {
     throw 'Rebuild the package before using -Connect. The current package cannot report integration failures reliably.'
+}
+
+# Copying mirrors the package: whatever else is in the folder goes away
+if ((Test-Path -LiteralPath $dst) -and -not (Test-EmptyFolder $dst) -and -not (Test-ClaudiaProgramFolder $dst)) {
+    throw "$dst already has files that are not claudia-pet's. Move them away, then run this again."
 }
 
 # stop a running copy from this location only

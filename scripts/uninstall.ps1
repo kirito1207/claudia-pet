@@ -7,9 +7,11 @@
 # (and the 0.1.0 location %LOCALAPPDATA%\Programs\Claudia).
 # Settings and logs in %USERPROFILE%\.claudia (and the 0.1.0 location %LOCALAPPDATA%\Claudia)
 # are deleted too unless -KeepData is given.
+# A folder of one of these names that is not recognized as claudia-pet's own is kept, with a warning.
 
 param([switch]$KeepData)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\own-folder.ps1')
 $dst = Join-Path $env:LOCALAPPDATA 'Programs\claudia-pet'
 $oldDst = Join-Path $env:LOCALAPPDATA 'Programs\Claudia'
 $data = Join-Path $env:USERPROFILE '.claudia'
@@ -30,7 +32,14 @@ foreach ($name in 'claudia-pet', 'Claudia') {
     Get-Process $name -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -like "$dst\*" -or $_.Path -like "$oldDst\*" } catch { $false } } | ForEach-Object { Stop-Process -Id $_.Id -Force }
 }
 Start-Sleep -Milliseconds 500
-foreach ($d in $dst, $oldDst) { if (Test-Path $d) { Remove-Item -LiteralPath $d -Recurse -Force; Write-Host "removed $d" } }
+function Remove-Own([string]$d, [bool]$own) {
+    if (-not (Test-Path -LiteralPath $d)) { return }
+    if (-not $own -and -not (Test-EmptyFolder $d)) { Write-Warning "kept $d : it does not look like claudia-pet's. Delete it yourself if it is."; return }
+    Remove-Item -LiteralPath $d -Recurse -Force
+    Write-Host "removed $d"
+}
+foreach ($d in $dst, $oldDst) { Remove-Own $d (Test-ClaudiaProgramFolder $d) }
 if (-not $KeepData) {
-    foreach ($d in $data, $oldData) { if (Test-Path $d) { Remove-Item -LiteralPath $d -Recurse -Force; Write-Host "removed $d" } }
+    Remove-Own $data $true
+    Remove-Own $oldData (Test-ClaudiaOldDataFolder $oldData)
 }
