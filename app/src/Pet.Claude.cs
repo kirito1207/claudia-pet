@@ -64,6 +64,26 @@ namespace Claudia
             try { return string.Equals(Path.GetFullPath(Environment.ExpandEnvironmentVariables(a)).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
             catch { return false; }
         }
+        /// <summary>这个目录是不是我们的插件（别处解压的一份、搬走以前的路径）：里面的 plugin.json 写着名字；目录已经不在了的看路径</summary>
+        internal static bool IsOurPlugin(string dir, out bool gone)
+        {
+            gone = false;
+            try
+            {
+                var full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(dir.Trim())).TrimEnd('\\');
+                gone = !Directory.Exists(full);
+                if (gone) return Path.GetFileName(full).Equals("plugin", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(Path.GetDirectoryName(full) ?? "").StartsWith("claudia", StringComparison.OrdinalIgnoreCase);
+                return Store.ReadJson(Path.Combine(full, ".claude-plugin", "plugin.json")) is Dictionary<string, object> p && p.TryGetValue("name", out var n) && (n as string == Store.AppName || n as string == OldMcpKey);
+            }
+            catch { return false; }
+        }
+        /// <summary>接入：别处的旧插件换成这一份（同名插件先写的生效，留着旧的会叫出旧程序）。撤销：清掉这一份和已经不在了的，别处还在用的那份不动</summary>
+        internal static List<string> PluginDirsAfter(List<string> dirs, bool install)
+        {
+            var kept = dirs.Where(d => !SamePath(d, PluginDir) && !SamePath(d, OldPluginDir) && !(IsOurPlugin(d, out var gone) && (install || gone))).ToList();
+            if (install) kept.Add(PluginDir);
+            return kept;
+        }
         static bool PluginInstalled() => PluginDirs(Store.ReadJson(ClaudeSettings)).Any(d => SamePath(d, PluginDir));
         static bool McpInstalled()
         {
@@ -124,8 +144,7 @@ namespace Claudia
             var settings = Store.ReadJson(file);
             if (settings == null && File.Exists(file)) throw new InvalidDataException(Loc.T("integration.unreadable", ("file", file)));
             settings = settings ?? new Dictionary<string, object>();
-            var dirs = PluginDirs(settings).Where(d => !SamePath(d, PluginDir) && !SamePath(d, OldPluginDir)).ToList();
-            if (install) dirs.Add(PluginDir);
+            var dirs = PluginDirsAfter(PluginDirs(settings), install);
             if (!(settings.TryGetValue("env", out var e) && e is Dictionary<string, object> env)) settings["env"] = env = new Dictionary<string, object>();
             if (dirs.Count > 0) env["CLAUDE_CODE_PLUGIN_DIRS"] = string.Join(";", dirs); else env.Remove("CLAUDE_CODE_PLUGIN_DIRS");
             if (env.Count == 0) settings.Remove("env");
@@ -144,16 +163,26 @@ namespace Claudia
         }
         internal static bool HasMcpEntry(string file) =>
             File.Exists(file) && Store.ReadJson(file) is Dictionary<string, object> cfg && cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers
-            && (servers.ContainsKey(Store.AppName) || servers.ContainsKey(OldMcpKey));
+            && (IsOurMcp(servers, Store.AppName) || IsOurMcp(servers, OldMcpKey));
+        /// <summary>这一项是不是我们写的：叫这个名字，而且是 claudia-pet.exe / Claudia.exe --mcp。别的程序可能也叫这个名字，不能只看名字；
+        /// 指着别处还在的另一份 claudia-pet 也不算，那是那一份接入的</summary>
+        internal static bool IsOurMcp(Dictionary<string, object> servers, string key)
+        {
+            if (!servers.TryGetValue(key, out var s) || !(s is Dictionary<string, object> server) || !server.TryGetValue("command", out var c) || !(c is string command)) return false;
+            if (!server.TryGetValue("args", out var a) || !(a is System.Collections.IEnumerable args) || !args.OfType<string>().Contains("--mcp")) return false;
+            var name = command.Substring(command.LastIndexOfAny(new[] { '\\', '/' }) + 1);
+            if (!name.Equals(Store.AppName + ".exe", StringComparison.OrdinalIgnoreCase) && !name.Equals(OldMcpKey + ".exe", StringComparison.OrdinalIgnoreCase)) return false;
+            return key == OldMcpKey || SamePath(command, Process.GetCurrentProcess().MainModule.FileName) || !File.Exists(Environment.ExpandEnvironmentVariables(command));
+        }
         internal static string SetMcpIn(string file, bool install)
         {
             var cfg = Store.ReadJson(file);
             if (cfg == null && File.Exists(file)) throw new InvalidDataException(Loc.T("integration.unreadable", ("file", file)));
             cfg = cfg ?? new Dictionary<string, object>();
             if (!(cfg.TryGetValue("mcpServers", out var m) && m is Dictionary<string, object> servers)) cfg["mcpServers"] = servers = new Dictionary<string, object>();
-            servers.Remove(OldMcpKey);
+            if (IsOurMcp(servers, OldMcpKey)) servers.Remove(OldMcpKey);
             if (install) servers[Store.AppName] = new Dictionary<string, object> { ["command"] = Process.GetCurrentProcess().MainModule.FileName, ["args"] = new[] { "--mcp" } };
-            else servers.Remove(Store.AppName);
+            else if (IsOurMcp(servers, Store.AppName)) servers.Remove(Store.AppName);
             if (servers.Count == 0) cfg.Remove("mcpServers");
             var backup = Backup(file);
             Store.WriteJson(file, cfg);

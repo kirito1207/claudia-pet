@@ -8,6 +8,13 @@ function Test-ClaudiaProgramFolder([string]$Path) {
     try { return (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).name -in 'claudia-pet', 'claudia' } catch { return $false }
 }
 
+# What sits at the top of a program folder and did not come with any version of the package: someone else put it there.
+function Get-ForeignItems([string]$Path) {
+    $ours = 'claudia-pet.exe', 'claudia-pet.exe.config', 'Claudia.exe', 'Claudia.exe.config', '.claudia-pet-build-output', 'AppIcon.ico',
+        'LICENSE*', 'NOTICE*', 'VERSION', 'README*', 'Microsoft.Web.WebView2.*', 'WebView2*', 'characters', 'plugin', 'runtimes', 'web'
+    Get-ChildItem -LiteralPath $Path -Force | Where-Object { $n = $_.Name; -not ($ours | Where-Object { $n -like $_ }) }
+}
+
 # Data folder of 0.1.0: its log next to its settings or state.
 function Test-ClaudiaOldDataFolder([string]$Path) {
     (Test-Path -LiteralPath (Join-Path $Path 'windows.log') -PathType Leaf) -and

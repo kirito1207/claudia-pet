@@ -1037,7 +1037,7 @@ namespace Claudia
             string Config(string dir, int hoursAgo)
             {
                 Directory.CreateDirectory(dir); var f = Path.Combine(dir, "claude_desktop_config.json");
-                File.WriteAllText(f, "{\"mcpServers\":{\"other\":{\"command\":\"x\"},\"" + Store.AppName + "\":{\"command\":\"y\"}}}"); File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-hoursAgo)); return f;
+                File.WriteAllText(f, "{\"mcpServers\":{\"other\":{\"command\":\"x\"},\"" + Store.AppName + "\":{\"command\":\"C:\\\\gone\\\\claudia-pet.exe\",\"args\":[\"--mcp\"]}}}"); File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-hoursAgo)); return f;
             }
             const string storeApp = @"C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc\app\Claude.exe", installed = @"C:\Users\me\AppData\Local\AnthropicClaude\app-19.9903.1\claude.exe";
             string Pick(params string[] running) => Pet.PickDesktopConfig(local, roaming, running.ToList(), out _);
@@ -1056,6 +1056,27 @@ namespace Claudia
             Pet.SetMcpIn(ofStore, false);
             Check(!Pet.HasMcpEntry(ofStore) && File.ReadAllText(ofStore).Contains("other"), "Removing our entry went wrong");
 
+            // an entry that only shares the name, and one of another copy that is still there, are not ours to remove
+            var copy = Path.Combine(data, "cfg", "copy", "claudia-pet.exe"); Directory.CreateDirectory(Path.GetDirectoryName(copy)); File.WriteAllText(copy, "");
+            string self = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+            foreach (var (command, arg, ours) in new[] { (@"C:\tools\node.exe", "--mcp", false), (@"C:\gone\claudia-pet.exe", "--serve", false), (@"C:\gone\claudia-pet.exe", "--mcp", true), (@"C:\gone\Claudia.exe", "--mcp", true), (copy, "--mcp", false), (self, "--mcp", true) })
+            {
+                Store.WriteJson(ofStore, new Dictionary<string, object> { ["mcpServers"] = new Dictionary<string, object> { [Store.AppName] = new Dictionary<string, object> { ["command"] = command, ["args"] = new[] { arg } } } });
+                Check(Pet.HasMcpEntry(ofStore) == ours, $"HasMcpEntry({command} {arg}) should be {ours}");
+                Pet.SetMcpIn(ofStore, false);
+                Check(File.ReadAllText(ofStore).Contains(Store.AppName) != ours, $"Removing with {command} {arg} there went wrong");
+            }
+            Store.WriteJson(ofStore, new Dictionary<string, object> { ["mcpServers"] = new Dictionary<string, object> { ["claudia"] = new Dictionary<string, object> { ["command"] = "python", ["args"] = new[] { "claudia.py" } } } });
+            Pet.SetMcpIn(ofStore, true); Check(File.ReadAllText(ofStore).Contains("claudia.py") && Pet.HasMcpEntry(ofStore), "Connecting removed someone else's \"claudia\" entry");
+            Pet.SetMcpIn(ofStore, false); Check(File.ReadAllText(ofStore).Contains("claudia.py") && !Pet.HasMcpEntry(ofStore), "Disconnecting removed someone else's \"claudia\" entry");
+            // plugin folders: connecting replaces other copies of ours, disconnecting leaves a copy that is still there
+            string PluginAt(string name, string dir) { var d = Path.Combine(data, "cfg", dir, "plugin"); Directory.CreateDirectory(Path.Combine(d, ".claude-plugin")); File.WriteAllText(Path.Combine(d, ".claude-plugin", "plugin.json"), "{\"name\":\"" + name + "\"}"); return d; }
+            string another = PluginAt("claudia-pet", "somewhere"), foreign = PluginAt("other", "claudia-tools"), moved = Path.Combine(data, "cfg", "claudia-pet-0.5", "plugin"), unplugged = @"Q:\work\plugin";
+            var before4 = new List<string> { another, foreign, moved, unplugged };
+            var connected = Pet.PluginDirsAfter(before4, true);
+            Check(connected.Count == 3 && connected[0] == foreign && connected[1] == unplugged, "Plugin folders after connecting: " + string.Join(";", connected));
+            Check(string.Join(";", Pet.PluginDirsAfter(connected.Concat(new[] { another, moved }).ToList(), false)) == string.Join(";", foreign, unplugged, another), "Plugin folders after disconnecting");
+
             var quit = new DateTime(2026, 12, 27, 12, 0, 0, DateTimeKind.Utc); DateTime before = quit.AddHours(-1), after = quit.AddHours(1);
             foreach (var (desktop, caller, signedIn, still) in new (DateTime?, DateTime?, DateTime?, bool)[]
             {
@@ -1067,8 +1088,8 @@ namespace Claudia
                 Check(Ensure.StillQuit(quit, desktop, caller, signedIn) == still, $"StillQuit(desktop {desktop}, caller {caller}, signed in {signedIn}) should be {still}");
             var signed = Ensure.SignedInAt();
             Check(signed != null && signed < DateTime.UtcNow && signed > DateTime.UtcNow.AddYears(-1), "Sign-in time could not be read: " + signed);
-            var self = System.Diagnostics.Process.GetProcessesByName("explorer").Where(p => p.SessionId == System.Diagnostics.Process.GetCurrentProcess().SessionId).Select(p => p.StartTime.ToUniversalTime()).DefaultIfEmpty(DateTime.UtcNow).Min();
-            Check(signed <= self.AddSeconds(5), $"Signed in at {signed}, after the desktop came up at {self}");
+            var desktop0 = System.Diagnostics.Process.GetProcessesByName("explorer").Where(p => p.SessionId == System.Diagnostics.Process.GetCurrentProcess().SessionId).Select(p => p.StartTime.ToUniversalTime()).DefaultIfEmpty(DateTime.UtcNow).Min();
+            Check(signed <= desktop0.AddSeconds(5), $"Signed in at {signed}, after the desktop came up at {desktop0}");
 
             var book = new SessionBook(); var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             book.Merge(new[] { new Dictionary<string, object> { ["sid"] = "long", ["ts"] = now - 1200, ["alive"] = now - 30 }, new Dictionary<string, object> { ["sid"] = "gone", ["ts"] = now - 1200, ["alive"] = now - 900 },

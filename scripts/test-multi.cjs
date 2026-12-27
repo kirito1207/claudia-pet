@@ -239,6 +239,47 @@ const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
       await t.run(12000); assert.notEqual(await t.pose(), 'reading', 'a sign of life was taken for a new action')
       await close(t)
     },
+    async function thePageReloadsDuringWork() {
+      // The shell replays what it knows into a new page: the shared state (only if written in the last 10 minutes), then every session.
+      const reload = async (shared, own, late = false) => {
+        const t = await open()
+        const skip = ms => t.page.clock.fastForward(ms)
+        const sessions = () => t.page.evaluate(own => setSessionStates('claude', own.map(({ age, alive, ...s }) => ({ ...s, ts: Date.now() / 1000 - age, ...(alive === undefined ? {} : { alive: Date.now() / 1000 - alive }) }))), own)
+        await t.page.evaluate(shared => {
+          delete charState.claude; sessionStates.clear(); charId = null; setCharacter('claude', true)
+          if (shared) applyCharState('claude', { ...shared, ts: Date.now() / 1000 - shared.age })
+        }, shared)
+        if (late) await t.run(1500)   // a pet that is not the leader gets the sessions a moment later
+        await sessions(); await t.run(3000)
+        return { ...t, skip, sessions }
+      }
+      const work = { sid: 'a', pose: 'running', event: 'PreToolUse' }
+      for (const late of [false, true]) {
+        // a command running for 320 s, last sign of life 10 s ago: she works, and goes idle 3 minutes after the signs stop
+        let t = await reload({ ...work, age: 320 }, [{ ...work, age: 320, alive: 10 }], late)
+        assert.equal(await t.pose(), 'running', `late ${late}: a running command was dropped`)
+        await t.skip(120000); assert.equal(await t.pose(), 'running', 'given up too early')
+        await t.skip(60000); await t.run(12000); assert.equal(await t.pose(), 'idle', `late ${late}: she never stopped working`)
+        await close(t)
+        // running for 20 minutes: the shared state is too old to be replayed, only the session is known
+        t = await reload(null, [{ ...work, age: 1200, alive: 10 }], late)
+        assert.equal(await t.pose(), 'running', `late ${late}: a long command was not picked up`); await close(t)
+        // another session finished last: the one still working, or waiting for an answer, is what she shows
+        t = await reload({ sid: 'b', pose: 'idle', event: 'SessionStart', age: 5 }, [{ sid: 'b', pose: 'idle', event: 'SessionStart', age: 5 }, { ...work, age: 40 }], late)
+        assert.equal(await t.pose(), 'running', `late ${late}: a new empty session hid the working one`); await close(t)
+        t = await reload({ sid: 'b', pose: 'idle', event: 'SessionStart', age: 5 }, [{ sid: 'b', pose: 'idle', event: 'SessionStart', age: 5 }, { sid: 'a', pose: 'asking', event: 'Notification', age: 400 }], late)
+        assert.equal(await t.pose(), 'asking', `late ${late}: a new empty session hid the question`); await close(t)
+        // nothing going on, or a plugin that writes no signs of life and stopped long ago: idle
+        t = await reload({ ...work, age: 320 }, [{ ...work, age: 320 }], late)
+        assert.equal(await t.pose(), 'idle', 'old work without signs of life came back'); await close(t)
+      }
+      // she had given up (the computer slept): the next sign of life brings her back, one that says nothing new changes nothing
+      const t = await reload({ ...work, age: 170 }, [{ ...work, age: 170 }])
+      await t.skip(60000); await t.run(12000); assert.equal(await t.pose(), 'idle')
+      await t.page.evaluate(w => setSessionStates('claude', [{ ...w, ts: sessionStates.get('claude').get('a').ts, alive: Date.now() / 1000 }]), work); await t.run(4000)
+      assert.equal(await t.pose(), 'running', 'a sign of life did not bring her back')
+      await close(t)
+    },
     async function characterWithoutAnimations() {
       const t = await open(false)
       await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(5500)

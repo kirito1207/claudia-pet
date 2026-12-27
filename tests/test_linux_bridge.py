@@ -3,6 +3,7 @@ Run with python -B tests/test_linux_bridge.py (or pytest)."""
 
 import json
 import sys
+import tempfile
 import time
 import types
 import unittest
@@ -151,6 +152,42 @@ class ComesBackAfterQuitTests(unittest.TestCase):
                                              (None, before, after, False), (None, None, after, False), (None, None, 0.0, True)):
             with self.subTest(desktop=desktop, caller=caller, boot=boot):
                 self.assertIs(claude.still_quit(quit_at, desktop, caller, boot), still)
+
+
+class IntegrationTests(unittest.TestCase):
+    def test_only_our_own_entries_are_touched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+
+            def plugin(folder, name):
+                (tmp / folder / "plugin" / ".claude-plugin").mkdir(parents=True)
+                (tmp / folder / "plugin" / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name}))
+                return str(tmp / folder / "plugin")
+
+            mine, another, foreign = plugin("mine", "claudia-pet"), plugin("somewhere", "claudia-pet"), plugin("claudia-tools", "other")
+            moved = str(tmp / "claudia-pet-0.5" / "plugin")
+            settings, desktop = tmp / "settings.json", tmp / "desktop.json"
+            read = lambda f: json.loads(f.read_text(encoding="utf-8"))  # noqa: E731
+            dirs = lambda: read(settings)["env"]["CLAUDE_CODE_PLUGIN_DIRS"].split(claude.PLUGIN_SEP)  # noqa: E731
+            settings.write_text(json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": ";".join([another, foreign, moved])}}))
+            with patch.object(claude, "PLUGIN_SEP", ";"), patch.object(claude, "plugin_dir", lambda: Path(mine)), patch.object(claude, "claude_settings", lambda: settings), \
+                    patch.object(claude, "desktop_config", lambda: desktop):
+                claude.set_plugin(True)
+                self.assertEqual(dirs(), [foreign, mine])
+                settings.write_text(json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": claude.PLUGIN_SEP.join([another, foreign, moved, mine])}}))
+                claude.set_plugin(False)
+                self.assertEqual(dirs(), [another, foreign])
+
+                other = {"mcpServers": {"claudia-pet": {"command": "node", "args": ["server.js"]}}}
+                desktop.write_text(json.dumps(other))
+                self.assertFalse(claude.mcp_installed())
+                claude.set_mcp(False)
+                self.assertEqual(read(desktop), other)
+                desktop.write_text("{}")
+                claude.set_mcp(True)
+                self.assertTrue(claude.mcp_installed())
+                claude.set_mcp(False)
+                self.assertEqual(read(desktop), {})
 
 
 class SessionBookTests(unittest.TestCase):

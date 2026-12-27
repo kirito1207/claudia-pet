@@ -48,7 +48,18 @@ try {
     Check ($r.code -eq 0) "uninstall.ps1 failed: $($r.out)"
     foreach ($d in 'Local\Programs\claudia-pet', 'Local\Programs\Claudia', 'Local\Claudia', 'Home\.claudia') { Check (-not (Has $d)) "left behind: $d" }
 
-    'PASS: installing and uninstalling keep folders that only share the name, and remove every version of its own'
+    # its own folder, with a file someone put into it
+    Reset
+    Program 'claudia-pet' 'claudia-pet'; Put 'Local\Programs\claudia-pet\thesis.docx'; Put 'Local\Programs\claudia-pet\my notes\a.txt'; Put 'Local\Programs\claudia-pet\claudia-pet.exe.config'
+    $r = Run 'install.ps1'
+    Check (($r.code -ne 0) -and (Has 'Local\Programs\claudia-pet\thesis.docx') -and (Has 'Local\Programs\claudia-pet\my notes\a.txt')) 'install.ps1 deleted files someone put into the program folder'
+    $r = Run 'uninstall.ps1'
+    Check ($r.code -eq 0) "uninstall.ps1 failed: $($r.out)"
+    Check ((Has 'Local\Programs\claudia-pet\thesis.docx') -and (Has 'Local\Programs\claudia-pet\my notes\a.txt')) 'uninstall.ps1 deleted files someone put into the program folder'
+    Check (-not (Has 'Local\Programs\claudia-pet\plugin') -and -not (Has 'Local\Programs\claudia-pet\claudia-pet.exe.config')) 'the program itself was left behind'
+    Check ($r.out -match 'thesis\.docx') 'the kept files were not mentioned'
+
+    'PASS: installing and uninstalling keep folders that only share the name, remove every version of its own, and keep files put next to it'
 } finally {
     $env:LOCALAPPDATA, $env:USERPROFILE = $saved
     if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force }

@@ -50,10 +50,29 @@ def plugin_installed():
     return any(_same_path(d, plugin_dir()) for d in _plugin_dirs(store.read_json(claude_settings())))
 
 
+def _other_copy(d, install):
+    """接入：别处的旧插件要换掉（同名插件先写的生效，留着旧的会叫出旧程序）。撤销：只清已经不在了的，别处还在用的那份不动"""
+    try:
+        p = Path(os.path.expanduser(os.path.expandvars(d.strip())))
+        if not p.is_dir():
+            return p.name == "plugin" and p.parent.name.startswith("claudia")
+        manifest = store.read_json(p / ".claude-plugin" / "plugin.json")
+        return install and isinstance(manifest, dict) and manifest.get("name") == store.APP_NAME
+    except OSError:
+        return False
+
+
+def _our_mcp(servers):
+    """这一项是不是我们写的：叫这个名字，而且是 claudia-pet --mcp。别的程序可能也叫这个名字，不能只看名字"""
+    entry = servers.get(store.APP_NAME) if isinstance(servers, dict) else None
+    command, args = (entry.get("command"), entry.get("args")) if isinstance(entry, dict) else (None, None)
+    return (isinstance(command, str) and isinstance(args, list) and "--mcp" in args
+            and (command == store.launcher() or os.path.basename(command) == store.APP_NAME))
+
+
 def mcp_installed():
     cfg = store.read_json(desktop_config())
-    servers = cfg.get("mcpServers") if cfg else None
-    return isinstance(servers, dict) and store.APP_NAME in servers
+    return _our_mcp(cfg.get("mcpServers") if cfg else None)
 
 
 def connected():
@@ -90,7 +109,7 @@ def set_plugin(install):
     if settings is None and f.exists():
         raise RuntimeError(i18n.t("integration.unreadable", file=f))
     settings = settings or {}
-    dirs = [d for d in _plugin_dirs(settings) if not _same_path(d, pd)]
+    dirs = [d for d in _plugin_dirs(settings) if not _same_path(d, pd) and not _other_copy(d, install)]
     if install:
         dirs.append(str(pd))
     env = settings.get("env")

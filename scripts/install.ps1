@@ -24,6 +24,11 @@ if ((Test-Path -LiteralPath $dst) -and -not (Test-EmptyFolder $dst) -and -not (T
     throw "$dst already has files that are not claudia-pet's. Move them away, then run this again."
 }
 
+if (Test-Path -LiteralPath $dst) {
+    $foreign = Get-ForeignItems $dst
+    if ($foreign) { throw "$dst also has files that did not come with claudia-pet: $($foreign.Name -join ', '). Installing would delete them. Move them away, then run this again." }
+}
+
 # stop a running copy from this location only
 Get-Process 'claudia-pet' -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -like "$dst\*" } catch { $false } } | ForEach-Object {
     Write-Host "stopping running claudia-pet ($($_.Id))"

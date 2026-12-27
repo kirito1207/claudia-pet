@@ -7,6 +7,7 @@
 # (and the 0.1.0 location %LOCALAPPDATA%\Programs\Claudia).
 # Settings and logs in %USERPROFILE%\.claudia (and the 0.1.0 location %LOCALAPPDATA%\Claudia)
 # are deleted too unless -KeepData is given.
+# Files someone else put into the program folder are kept.
 # A folder of one of these names that is not recognized as claudia-pet's own is kept, with a warning.
 
 param([switch]$KeepData)
@@ -38,7 +39,13 @@ function Remove-Own([string]$d, [bool]$own) {
     Remove-Item -LiteralPath $d -Recurse -Force
     Write-Host "removed $d"
 }
-foreach ($d in $dst, $oldDst) { Remove-Own $d (Test-ClaudiaProgramFolder $d) }
+foreach ($d in $dst, $oldDst) {
+    $foreign = if (Test-ClaudiaProgramFolder $d) { Get-ForeignItems $d }
+    if ($foreign) {   # the program goes, what someone else put next to it stays
+        Get-ChildItem -LiteralPath $d -Force | Where-Object { $_.Name -notin $foreign.Name } | Remove-Item -Recurse -Force
+        Write-Warning "kept in $d : $($foreign.Name -join ', ') (did not come with claudia-pet)"
+    } else { Remove-Own $d (Test-ClaudiaProgramFolder $d) }
+}
 if (-not $KeepData) {
     Remove-Own $data $true
     Remove-Own $oldData (Test-ClaudiaOldDataFolder $oldData)

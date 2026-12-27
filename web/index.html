@@ -951,11 +951,12 @@ function setCharacter(id, quiet) {
     applyLook(c)
     setBlinkSrc(c.blink)
     $('caption').textContent = c.name
-    const s = charState[id]
-    const busy = s && Date.now() / 1000 - s.ts < 60 && !TRANSIENT[s.pose] && s.pose !== 'idle'
-    setPose(busy ? s.pose : restPose(), true)
-    if (busy) watchStuck()   // 接着演她自己的活：卡住兜底按她自己的时间重新算
-    if (busy && s.pose === 'listening') thinkTimer = characterTimeout(() => show('thinking'), LISTEN_TO_THINKING)
+    // 外壳重放的状态这时大多已经到了（没到的由 catchUp 补）：别的会话在干活、在等你的，先接上那个
+    const other = standIn(charState[id])
+    if (other) charState[id] = other
+    const busy = !!aiActivity()
+    setPose(restPose(), true)
+    if (busy) watchStuck()   // 接着演她自己的活：卡住兜底按最后一次动静算
     // 这个时段 / 节日还没打过招呼：演专属的登场动作；打过了就用平常那句（30 分钟冷却）
     if (quiet) say('')
     else if (!timeGreet(id, busy)) say(greetDue(id) ? (charGreeting(c) || I18n.t('pet.greetingFallback', { name: c.name })) : '')
@@ -1056,17 +1057,19 @@ let stuckTimer = null
 const aliveAt = e => Math.max(Number(e?.ts) || 0, Number(e?.alive) || 0)
 // charState 里的记录不带 alive，要看同一个会话自己的那份
 const lastSign = s => Math.max(aliveAt(s), s?.sid ? aliveAt(sessionStates.get(charId)?.get(s.sid)) : 0)
-function watchStuck(wait = STUCK_AFTER) {
+// 多等半秒：正好卡在 3 分钟整时 aiActivity 还当她在干活，会回不去
+const stuckIn = s => STUCK_AFTER - (Date.now() - lastSign(s) * 1000) + 500
+function watchStuck() {
   clearTimeout(stuckTimer)
   stuckTimer = characterTimeout(() => {
     if (multi || !pose || NOT_WORKING.has(pose) || pose.startsWith('greet_') || pose.startsWith('fest_')) return
-    const s = charState[charId], left = STUCK_AFTER - (Date.now() - lastSign(s) * 1000)
-    if (s?.pose && !NOT_WORKING.has(s.pose) && left >= 0) return watchStuck(left + 500)   // 插件说还在跑：接着演，到时候再看。多等半秒：正好卡在 3 分钟整时 aiActivity 还当她在干活，会回不去
+    const s = charState[charId]
+    if (s?.pose && !NOT_WORKING.has(s.pose) && stuckIn(s) > 500) return watchStuck()   // 插件说还在跑：接着演，到时候再看
     clearTimeout(thinkTimer)
     show('idle', true)
     say('')
     motionMood.attempt()
-  }, wait)
+  }, Math.max(500, Math.min(STUCK_AFTER, stuckIn(charState[charId]))))
 }
 
 // ---- 特效降帧（闲着时自动停特效；不是设置里的开关）----
@@ -1273,6 +1276,17 @@ function setSessionStates(id, updates) {
     if (!previous || previous.ts <= state.ts) states.set(state.sid, state)
   }
   refreshMulti()
+  clearTimeout(catchUpTimer)
+  catchUpTimer = setTimeout(catchUp, 1000)   // 新动作外壳马上还会从 claude-state.json 交来一次，先让它走平常那条路
+}
+// 有会话在干活或在等你，她却闲着：网页刚加载、外壳只重放得出会话自己的记录（claude-state.json 超过 10 分钟就不认了，或者写的是别的会话），
+// 或者电脑睡过一觉、被兜底送回了待机。接上那个会话
+let catchUpTimer = null
+function catchUp() {
+  if (!charId || characterTarget || multi || farewellLine !== null || aiActivity() || (pose !== 'idle' && pose !== 'sleeping')) return
+  const s = charState[charId]
+  const other = standIn(s) || (s?.sid && !NOT_WORKING.has(s.pose) && stuckIn(s) > 500 ? s : null)
+  if (other) applyCharState(charId, { ...other, event: 'PreToolUse' })   // 接着干，不当成新事件：不认错、不等「思考」
 }
 // ---- 你正在看哪个会话（2026-12-27 用户定：正在看的优先演）----
 // 桌面端：外壳在 Claude 窗口是前台时报它的标题（setViewing），标题就是打开着的那个会话的名字，和插件写的会话标题对；
@@ -1582,10 +1596,10 @@ function endMulti() {
 // claude-state.json 是所有会话共用的，谁最后写就是谁的。别的会话写来「闲着」（新开了一个、干完了），而有会话还在等你回答或者在干活：
 // 该演的是那个会话。返回它的状态；用不着换就是 null。旧插件不写会话编号，照旧
 function standIn(s) {
-  if (!s.sid || s.pose === 'asking') return null
-  const now = Date.now() / 1000, others = Object.entries(currentSessions()).filter(([sid]) => sid !== s.sid).map(([, e]) => e)
+  if (s && (!s.sid || s.pose === 'asking')) return null
+  const now = Date.now() / 1000, others = Object.entries(currentSessions()).filter(([sid]) => sid !== s?.sid).map(([, e]) => e)
   const newest = kind => others.filter(e => sessionKind(e, now) === kind).reduce((a, b) => (a && Number(a.ts) >= Number(b.ts) ? a : b), null)
-  return newest('ask') || (sessionKind(s, now) === 'work' ? null : newest('work'))
+  return newest('ask') || (s && sessionKind(s, now) === 'work' ? null : newest('work'))
 }
 function applyCharState(id, s) {
   charState[id] = s
