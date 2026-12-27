@@ -148,6 +148,52 @@ Date.now = () => clock;
   assert.equal(await during('prompt.submit', { command: { name: 'compact', args: '' } }), '');
   await send('tool.call', { tool: 'Grep', agentId: 'sub' }); assert.equal(main().pose, 'delegating', '/compact left the main turn busy');
 
+  // ---- which session the person is looking at: the title for the desktop app, the window focus in a terminal ----
+  {
+    const own = () => read('claude-session-session-a.json');
+    $.state = { get: async () => ({ value: 'unknown' }) };
+    await send('classic.SessionStart', { session_title: undefined }); await send('session.start', {});
+    assert.ok(!('title' in own()) && !('focus' in own()), 'a title or focus was made up');
+    await send('classic.UserPromptSubmit', { session_title: '修登录页' }); await send('prompt.submit', {});
+    assert.equal(own().title, '修登录页'); assert.equal(own().pose, 'listening');
+    const ts = own().ts; clock += 5000;
+    await send('state.set', { value: 'focused' });
+    assert.deepEqual(own().focus, { state: 'focused', ts: clock / 1000 }); assert.equal(own().ts, ts, 'a focus change must not look like a new action');
+    assert.equal(own().pose, 'listening'); assert.equal(own().title, '修登录页');
+    // a title or focus change at the same moment as an action must not bring the old action back
+    const slow = $.fs.write; let first = true;
+    $.fs.write = async (p, s) => { if (first && p.includes('session-a')) { first = false; await new Promise(r => setImmediate(r)); } return slow(p, s); };
+    handlers['state.set']($, { value: 'blurred' }, async e => e);
+    const done = await pending('Read'); await flush();
+    assert.equal(own().pose, 'reading'); assert.equal(own().focus.state, 'blurred'); await done();
+    $.fs.write = slow;
+    await send('state.set', { value: 'unknown' }); assert.ok(!('focus' in own()));
+    assert.ok(!('title' in main()), 'the shared state file does not need the title');
+
+    // a new session's first turn: Claude Code reports no title, so it is read from the end of the transcript
+    const row = (type, key, t) => JSON.stringify({ type, [key]: t, sessionId: 'x' }) + '\n';
+    assert.equal(mod.lastTitle(row('ai-title', 'aiTitle', 'auto') + row('custom-title', 'customTitle', '甲 "1"') + row('ai-title', 'aiTitle', 'auto 2')), '甲 "1"');
+    assert.equal(mod.lastTitle('stom-title","customTitle":"half"}\n' + JSON.stringify({ type: 'user', text: row('custom-title', 'customTitle', 'quoted') }) + '\n{"type":"custom-title","customT'), undefined);
+    let log = row('custom-title', 'customTitle', '测试甲'), reads = 0, path = 'T1';
+    $.session.info = async () => ({ transcriptPath: path });
+    $.fs.stat = async () => ({ size: Buffer.byteLength(log) });
+    const readFile = $.fs.read;
+    $.fs.read = async (p, o) => { if (p !== path) return readFile(p); reads++; return Buffer.from(log).subarray(o.offset, o.offset + o.length).toString(); };
+    clock += 6000;
+    await send('classic.SessionStart', { session_title: undefined }); await send('session.start', {});
+    await send('classic.UserPromptSubmit', { session_title: undefined }); await send('prompt.submit', {});
+    assert.ok(!('title' in own()));
+    await send('tool.call', { tool: 'Read' }); assert.equal(own().title, '测试甲', 'a new session had no title in its first turn'); assert.equal(own().pose, 'thinking');
+    await send('tool.call', { tool: 'Read' }); assert.equal(reads, 1, 'read again within 5 s');
+    log += 'x'.repeat(3 << 20) + '\n' + row('custom-title', 'customTitle', '改了名'); clock += 6000;
+    await send('tool.call', { tool: 'Read' }); assert.equal(own().title, '改了名'); assert.equal(reads, 2);
+    clock += 6000; log += '{"type":"user"}\n'; await send('tool.call', { tool: 'Read' }); assert.equal(own().title, '改了名');
+    await send('classic.UserPromptSubmit', { session_title: undefined }); assert.equal(own().title, '改了名', 'a prompt without a title cleared it');
+    $.session.info = async () => { throw Error('no info'); }; clock += 6000;
+    await send('tool.call', { tool: 'Read' }); assert.equal(own().title, '改了名'); assert.equal(own().pose, 'thinking');
+    $.fs.read = readFile;
+  }
+
   Date.now = realNow;
   console.log('PASS: plugin poses: a subagent in a long tool call keeps her delegating, the engine agent list decides when it has the subagent; a waiting session raises her hand once and goes back after the answer; /compact shows once and always ends');
 })().catch(e => { Date.now = realNow; console.error(e); process.exitCode = 1; });

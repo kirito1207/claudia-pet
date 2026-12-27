@@ -1,4 +1,4 @@
-// Several sessions at once: she acts out the session with the newest action (its card is lit) and plays 忙碌 / 忙不过来 only as interludes.
+// Several sessions at once: she acts out the session the person is looking at, else the one with the newest action (its card is lit), and plays 忙碌 / 忙不过来 only as interludes.
 // Time is simulated (page.clock), so a minute of work takes a moment.
 const { chromium } = require('playwright')
 const path = require('path')
@@ -118,6 +118,49 @@ const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
       assert.equal(await t.page.evaluate(() => multi), null)
       await close(t)
     },
+    async function theSessionBeingViewed() {
+      const t = await open()
+      const put = (sid, pose, extra = {}) => t.page.clock.runFor(10).then(() => t.page.evaluate(([sid, pose, extra]) =>
+        setSessionStates('claude', [{ sid, pose, event: 'PreToolUse', ts: Date.now() / 1000, ...extra }]), [sid, pose, extra]))
+      const view = title => t.page.evaluate(title => setViewing(title), title)
+      const A = { title: '修  登录页' }, B = { title: '写周报 — 草稿' }
+      await put('a', 'reading', A); await put('b', 'writing', B); await t.run(6500)
+      assert.equal(await t.pose(), 'writing')
+      // the window shows session a: she goes there although b keeps acting, and stays
+      await view('修 登录页 — Claude'); await t.run(300)
+      assert.deepEqual(await t.lit(), ['b'], 'a glance shorter than 0.5 s must not count')
+      await t.run(3500)
+      assert.equal(await t.pose(), 'reading'); assert.deepEqual(await t.lit(), ['a'])
+      for (let i = 0; i < 12; i++) { await put('b', i % 2 ? 'writing' : 'searching', B); await t.run(1000) }
+      assert.equal(await t.pose(), 'reading', 'she left the session being viewed')
+      await put('a', 'running', A); await t.run(3000); assert.equal(await t.pose(), 'running')
+      // a quick look at b and back
+      await view('写周报 — 草稿 — Claude'); await t.run(200); await view('修 登录页 — Claude'); await t.run(3000)
+      assert.deepEqual(await t.lit(), ['a'])
+      // b is viewed: at once, without the 8 s
+      await view('写周报 — 草稿 — Claude'); await t.run(1200); assert.deepEqual(await t.lit(), ['b'])
+      // the viewed session is not working, or another program is in front: newest action again
+      await put('c', 'reading', { title: '第三个' }); await t.run(8000)
+      await view('一个闲着的会话 — Claude'); await t.run(1000); await put('a', 'writing', A); await t.run(9000)
+      assert.deepEqual(await t.lit(), ['a'])
+      await view('写周报 — 草稿 — Claude'); await t.run(1200); assert.deepEqual(await t.lit(), ['b'])
+      await view(''); await put('c', 'searching', { title: '第三个' }); await t.run(9000); assert.deepEqual(await t.lit(), ['c'])
+      // a question from another session still comes first
+      await view('修 登录页 — Claude'); await t.run(1200); await put('b', 'asking', B); await t.run(100)
+      assert.equal(await t.pose(), 'asking'); assert.deepEqual(await t.lit(), ['b'])
+      await close(t)
+    },
+    async function aFocusedTerminal() {
+      const t = await open()
+      const put = (sid, pose, state, ago) => t.page.clock.runFor(10).then(() => t.page.evaluate(([sid, pose, state, ago]) => {
+        const ts = Date.now() / 1000; setSessionStates('claude', [{ sid, pose, event: 'PreToolUse', ts, focus: { state, ts: ts - ago } }]) }, [sid, pose, state, ago]))
+      await put('a', 'reading', 'focused', 5); await put('b', 'writing', 'blurred', 5); await t.run(9000)
+      for (let i = 0; i < 10; i++) { await put('b', 'writing', 'blurred', 20); await t.run(1000) }
+      assert.equal(await t.pose(), 'reading'); assert.deepEqual(await t.lit(), ['a'])
+      await put('a', 'reading', 'blurred', 0); await put('b', 'writing', 'focused', 0); await t.run(3500)
+      assert.deepEqual(await t.lit(), ['b'])
+      await close(t)
+    },
     async function characterWithoutAnimations() {
       const t = await open(false)
       await t.put('a', 'reading'); await t.put('b', 'writing'); await t.run(5500)
@@ -134,6 +177,6 @@ const { root, launchOptions, pageCharacter } = require('./lib/i18n-test.cjs')
     const failed = results.map((r, i) => [parts[i].name, r]).filter(([, r]) => r.status === 'rejected')
     for (const [name, r] of failed) console.error(`${name}: ${r.reason.stack}`)
     if (failed.length) process.exitCode = 1
-    else console.log('PASS: with several sessions she acts out the one with the newest action and plays the busy clips only as interludes; questions, clicks, errors and the end')
+    else console.log('PASS: with several sessions she acts out the one being viewed or the one with the newest action, and plays the busy clips only as interludes; questions, clicks, errors and the end')
   } finally { await browser.close() }
 })().catch(e => { console.error(e); process.exit(1) })

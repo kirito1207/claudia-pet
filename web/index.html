@@ -1225,7 +1225,7 @@ applyFxRate()
 
 // ---- 多会话：同一个 AI 好几个对话同时在干活 ----
 // 外壳把新插件的独立会话状态和旧插件的聚合状态交过来。两个以上同时在干活时，每个对话一张小卡片演它正在做的事，
-// 她自己平时演最近有新动作的那个对话（那张卡片亮着），一个至少演 SESSION_STAY 再换（2026-12-27 用户定：一直演忙碌不好，也不能丢）。
+// 她自己平时演你正在看的那个对话（见 viewedSession）；看不出来、或它没在干活时，演最近有新动作的，一个至少演 SESSION_STAY 再换。她在演的那张卡片亮着（2026-12-27 用户定：一直演忙碌不好，也不能丢）。
 // 「忙碌」（两个对话）和「忙不过来」（三个以上）是插曲：刚到这个数时完整演一遍，之后隔 35～55 秒跟着台词再演一遍；
 // 演的时候她看哪边，哪边的卡片亮。干完的卡片打绿勾、出错的变红抖一下，停几秒后消失；有对话在等你回答时她换成「等你回答」
 const sessions = {}         // 旧插件的聚合状态
@@ -1253,6 +1253,27 @@ function setSessionStates(id, updates) {
     if (!previous || previous.ts <= state.ts) states.set(state.sid, state)
   }
   refreshMulti()
+}
+// ---- 你正在看哪个会话（2026-12-27 用户定：正在看的优先演）----
+// 桌面端：外壳在 Claude 窗口是前台时报它的标题（setViewing），标题就是打开着的那个会话的名字，和插件写的会话标题对；
+// 终端版：插件写的窗口焦点（focus，来自 PR #12）。停够 VIEW_SETTLE 才算，点一下又切走的不算。两样都对不上（在看别的程序、旧插件）就没有
+const VIEW_SETTLE = 500
+let viewing = { title: '', at: 0 }
+function setViewing(title) {
+  title = plainTitle(String(title || '').replace(/\s+[—–-]\s+Claude$/, ''))
+  if (title === viewing.title) return
+  viewing = { title, at: Date.now() }
+  if (multi) setTimeout(refreshMulti, VIEW_SETTLE + 20)
+}
+const plainTitle = t => String(t || '').replace(/\s+/g, ' ').trim()
+// entries：[[会话 id, 状态, …], …]；返回正在看的那一条。标题一样的有几个时取最近有动静的
+function viewedSession(entries, now) {
+  const latest = (list, ts) => list.reduce((a, b) => (a && ts(a) >= ts(b) ? a : b), null)
+  if (viewing.title && now - viewing.at >= VIEW_SETTLE) {
+    const hit = latest(entries.filter(([, e]) => plainTitle(e.title) === viewing.title), ([, e]) => Number(e.ts))
+    if (hit) return hit
+  }
+  return latest(entries.filter(([, e]) => e.focus?.state === 'focused' && now / 1000 - Number(e.focus.ts) >= VIEW_SETTLE / 1000), ([, e]) => Number(e.focus.ts))
 }
 function sessionKind(e, now) {
   const age = now - Number(e.ts || 0)
@@ -1421,14 +1442,16 @@ function startInterlude() {
     multiPose()
   }, ms)
 }
-// 平时：演最近有新动作的那个对话
+// 平时：你正在看的对话在干活就一直演它；不然演最近有新动作的那个
 function multiAct() {
   const now = Date.now(), work = multi.live.filter(x => x[2] === 'work')
   let want
   if (work.length) {
     const newest = work.reduce((a, b) => (Number(b[1].ts) > Number(a[1].ts) ? b : a))
-    let main = work.find(x => x[0] === multi.main)
-    if (!main || (main !== newest && now - multi.mainAt >= SESSION_STAY)) { main = newest; multi.main = main[0]; multi.mainAt = now }
+    const viewed = viewedSession(work, now)
+    let main = viewed || work.find(x => x[0] === multi.main)
+    if (viewed) { if (multi.main !== viewed[0]) { multi.main = viewed[0]; multi.mainAt = now } }
+    else if (!main || (main !== newest && now - multi.mainAt >= SESSION_STAY)) { main = newest; multi.main = main[0]; multi.mainAt = now }
     want = sessionPose(main[1], now)
   } else {   // 都干完了：开心一下（或者出了错），卡片收走后回待机
     multi.main = null

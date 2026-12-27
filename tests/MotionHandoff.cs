@@ -264,6 +264,18 @@ namespace Claudia
             finally { Store.Settings = oldSettings; }
             Console.WriteLine("PASS: toggling the text moves a pet in the Claude window to the new floor when the report comes, saves the follow offset, and re-placing from the offsets keeps the height");
         }
+        public static void TestViewingTitle()
+        {
+            using (var claude = new FakeClaude { Text = "修登录页 — Claude", ShowInTaskbar = false })
+            {
+                var mine = new HashSet<uint> { FollowNative.MyPid }; var none = new HashSet<uint>();
+                Check(FollowNative.ViewingTitle(claude.Handle, mine, 0, "") == "修登录页 — Claude", "The title of the Claude window in front was not read");
+                Check(FollowNative.ViewingTitle(claude.Handle, none, 0, "x") == "", "Another program in front still counted as looking at a session");
+                Check(FollowNative.ViewingTitle(claude.Handle, mine, FollowNative.MyPid, "before") == "before", "Her own menu or settings window changed what is being viewed");
+                Check(FollowNative.ViewingTitle(IntPtr.Zero, mine, 0, "x") == "", "No window in front was not read as nothing");
+            }
+            Console.WriteLine("PASS: the title of the Claude window is read only while it is in front, and her own windows leave it as it was");
+        }
         // Once the pet window has been clicked, WinForms makes it the owner of her right-click menu, and Windows may push it below the Claude window when the menu goes topmost
         public static void TestMenuOwner()
         {
@@ -1011,9 +1023,15 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestViewingTitle(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
-            finally { if (Directory.Exists(data)) Directory.Delete(data, true); }
+            finally
+            {
+                // hub threads may still be writing their last log line into it
+                for (var i = 0; Directory.Exists(data); i++)
+                    try { Directory.Delete(data, true); }
+                    catch (IOException) { if (i == 20) break; System.Threading.Thread.Sleep(100); }
+            }
         }
     }
 }

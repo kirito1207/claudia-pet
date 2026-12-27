@@ -110,6 +110,7 @@ namespace Claudia
                 claudeHwnd = claudePids.Count > 0 ? FollowNative.FindClaudeMain(claudePids) : IntPtr.Zero;
                 CheckRunMode();
             }
+            ReportViewing();
             if (claudePids.Count > 0) claudeSeenAt = now;
             else if (!Store.Standalone)   // 独立运行：Claude 关了也不走
             {
@@ -126,6 +127,18 @@ namespace Claudia
             WatchClaudeMoves();
             FollowPlace();
             UpdateFollowMark();
+        }
+
+        /// <summary>告诉网页你正在看哪个会话：Claude 窗口在前台时报它的标题（标题就是打开着的那个会话的名字），别的程序在前台时报空。
+        /// 前台是她自己的窗口（右键菜单、设置）时不变。只在变了的时候报；网页重新加载后重报（见 Pet.cs）</summary>
+        string viewingSent;
+        void ReportViewing()
+        {
+            if (!ready) return;
+            var title = FollowNative.ViewingTitle(FullscreenNative.GetForegroundWindow(), claudePids, FollowNative.MyPid, viewingSent ?? "");
+            if (title == viewingSent) return;
+            viewingSent = title;
+            Js($"setViewing({Q(title)})");
         }
 
         /// <summary>窗口上贴「我跟着哪个 Claude 窗口」：跟同一个 Claude 的桌宠认得彼此，排成一组（见 ZOrderRule.InClaudeStack）。
@@ -422,6 +435,19 @@ namespace Claudia
             }
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
+            public static readonly uint MyPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            /// <summary>前台窗口是 Claude 桌面端的就返回它的标题，是自己的就返回 before（不变），别的程序返回空</summary>
+            public static string ViewingTitle(IntPtr front, HashSet<uint> claude, uint me, string before)
+            {
+                if (front == IntPtr.Zero) return "";
+                Native.GetWindowThreadProcessId(front, out var pid);
+                if (pid == me) return before;
+                if (!claude.Contains(pid)) return "";
+                var s = new StringBuilder(512);
+                GetWindowText(front, s, s.Capacity);
+                return s.ToString();
+            }
             [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out Native.RECT r, int size);
             [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
             [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);

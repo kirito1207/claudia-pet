@@ -149,7 +149,7 @@ namespace Claudia
                     UpdatePageHidden();
                     if (RenderRecovery.Ready()) tray?.ShowBalloonTip(6000, Store.AppName, Loc.T("notice.renderRecovered"), Forms.ToolTipIcon.Info);
                     ApplySizes(anchor: Anchor.Corner);   // 解锁过文字大小的：按画布重设窗口，左上角不动（锁着的尺寸不变）
-                    stamps.Clear();
+                    stamps.Clear(); viewingSent = null;
                     Poll();
                     // 网页重新加载了：会话状态重放一遍（负责人自己扫的、别的几只收到的都在 sessionBook 里）
                     if (sessionBook.Count > 0) Js($"setSessionStates('claude', {Store.Json.Serialize(sessionBook.Values)})");
