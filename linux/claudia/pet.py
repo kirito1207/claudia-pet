@@ -1298,6 +1298,11 @@ class Pet:
         self.shown_foot = foot
         self.applied_hit = None
         self.update_hit_rects()
+        if anchor == "corner" and not self.desktop_mode:
+            # 启动 / 网页重载：Claude 窗口里存的是离右下角多远，窗口变大后按它重新摆；左上角不动的话每次启动都往右下漂
+            self.last_claude = None
+            self.follow_place()
+            return
         self.move_to(x, y)
         self.save_position()
 

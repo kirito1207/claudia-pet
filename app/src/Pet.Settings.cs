@@ -32,7 +32,8 @@ namespace Claudia
         static string Num(double d) => d.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>调整大小时的窗口锚点：
-        /// Corner = 启动 / 网页重载，存下的位置本来就是这个画布的窗口，左上角不动只换大小（不然解锁的人每次启动都往旁边漂）；
+        /// Corner = 启动 / 网页重载，存下的位置本来就是这个画布的窗口，只换大小、按存下的重新摆（不然解锁的人每次启动都往旁边漂）：
+        ///          桌面上存的是左上角，左上角不动；Claude 窗口里存的是离右下角多远，右下角不动；
         /// Bottom = 改人物大小，底边中点不动，和以前一样（屏幕上的底栏高 = 62 × 文字大小，没变）；
         /// Feet = 改文字大小，底栏在屏幕上变高 / 变矮多少，窗口底边就往下 / 往上挪多少，人物不动</summary>
         enum Anchor { Corner, Bottom, Feet }
@@ -115,6 +116,7 @@ namespace Claudia
             double footPx = pageFoot * w / pageW;   // 网页像素 → 物理像素（含系统缩放）
             var (x, y) = PlaceWindow(old, w, h, shownFootPx > 0 ? shownFootPx : footPx, footPx, anchor);
             shownFootPx = footPx;
+            if (anchor == Anchor.Corner && !desktopMode) { lastClaude = null; FollowPlace(); return; }   // 位置没变，不用存
             Native.MoveTo(hwnd, x, y);
             SavePosition();   // 会把她夹回 Claude 窗口里，并记下新的相对位置
         }

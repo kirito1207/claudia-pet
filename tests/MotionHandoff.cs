@@ -188,8 +188,25 @@ namespace Claudia
                 off.SaveFollowOffsets();
                 Check(SavedRight() == c.Right - windowWidth - (c.Left - 170), "Pulled-back follow offset was not saved once the body was known");
                 off.Host.Dispose();
+
+                // Text unlocked and larger than the pet: the saved offset belongs to the larger window, which only gets its size once the page has loaded.
+                foreach (var bodyKnown in new[] { false, true })
+                {
+                    var grownFollow = new Dictionary<string, object> { ["right"] = 300, ["bottom"] = 100 };
+                    var grown = Create(grownFollow);
+                    grown.ResizeHost(1);
+                    grown.PlaceAtOffsets();
+                    if (bodyKnown) Report(grown);
+                    grown.pageW = 500; grown.pageH = 480;
+                    grown.ApplyScale(1, Anchor.Corner);
+                    Native.GetWindowRect(grown.hwnd, out var g);
+                    Check(c.Right - g.Right == 300 && c.Bottom - g.Bottom == 100, "Larger text moved the window away from its saved offset at startup (body known: " + bodyKnown + ")");
+                    grown.SaveFollowOffsets();
+                    Check(Convert.ToInt32(((Dictionary<string, object>)Store.Settings["follow"])["right"]) == 300 && Convert.ToInt32(((Dictionary<string, object>)Store.Settings["follow"])["bottom"]) == 100, "Larger text changed the saved offset at startup (body known: " + bodyKnown + ")");
+                    grown.Host.Dispose();
+                }
             }
-            Console.WriteLine("PASS: follow offset survives startup before the body is reported, and one with the body outside Claude is pulled back by the body");
+            Console.WriteLine("PASS: follow offset survives startup before the body is reported, one with the body outside Claude is pulled back by the body, and larger text does not shift it");
         }
         static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     }
