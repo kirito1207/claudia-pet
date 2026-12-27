@@ -211,12 +211,24 @@ APP_KEYS = ("hideHotkey", "notifyResults", "notifyWaiting", "notifyBackgroundOnl
 app = {}
 
 
+def fresh_data():
+    return not APP_FILE.exists() and not (DATA / "settings.json").exists()
+
+
+def language():
+    """界面语言设置（auto 或某种语言）。全新安装跟随系统；加语言之前就在用的人没存过这一项，保持简体中文，不能升级一次界面就换了语言"""
+    v = app.get("language")
+    return v if v in i18n.SETTINGS else "auto" if fresh_data() else i18n.FALLBACK
+
+
 def load_app():
     global app
     d = read_json(APP_FILE)
     if d is None:
         old = read_json(DATA / "settings.json") or {}
         d = {k: old[k] for k in APP_KEYS if k in old}
+        if fresh_data():
+            d["language"] = "auto"
         try:
             write_json(APP_FILE, d)
         except OSError as e:

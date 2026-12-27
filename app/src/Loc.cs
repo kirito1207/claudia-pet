@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace Claudia
 {
     /// <summary>界面文字：web/i18n/&lt;语言&gt;.json（扁平的键，{名字} 是占位符），和网页、Linux 外壳读同一份。
-    /// 缺的键先用 zh-CN 的，再缺就显示键名本身。设置 language（app.json）：没写或 auto 跟随系统，或者直接写某种语言（规则同 web/i18n.js）</summary>
+    /// 缺的键先用 zh-CN 的，再缺就显示键名本身。设置 language（app.json）：auto 跟随系统，或者直接写某种语言（规则同 web/i18n.js）；没写见 Store.Language</summary>
     static class Loc
     {
         public const string Fallback = "zh-CN";
@@ -37,8 +37,7 @@ namespace Claudia
         /// <summary>重读设置里的 language（Store.App）：LoadApp 之后、共用设置变了之后调</summary>
         public static void Reload()
         {
-            var setting = Store.App.TryGetValue("language", out var v) ? v as string : null;
-            Select(Resolve(setting, CultureInfo.CurrentUICulture));
+            Select(Resolve(Store.Language, CultureInfo.CurrentUICulture));
         }
 
         /// <summary>直接指定语言（测试用，也是 Reload 的落点）</summary>

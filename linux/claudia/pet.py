@@ -1605,7 +1605,7 @@ class Pet:
             "character": self.current, "characters": chars,
             "integrations": claude.integrations(bool(self.claude_watch and self.claude_watch.available)),
             "runMode": "standalone" if store.standalone() else "claude",
-            "language": store.app.get("language") if store.app.get("language") in i18n.LOCALES else "auto", "locale": i18n.current(),
+            "language": store.language(), "locale": i18n.current(),
             "pets": self.pet_list(), "maxPets": store.MAX_PETS,
             "deskLayer": self.desk_layer(), "deskLayers": list(self.DESK_LAYERS),
             "clickThrough": self.click_through(),   # 所有桌宠共用

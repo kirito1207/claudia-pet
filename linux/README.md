@@ -75,7 +75,7 @@ Wayland 下普通程序看不到别的窗口在哪，桌宠自己找不到 Claud
 
 ## 界面语言
 
-支持简体中文（`zh-CN`）、繁體中文（`zh-TW`）和 English（`en`）。右键「设置…」→「通用」里选「语言」，默认「跟随系统」；选择存在共用设置 `~/.claudia/app.json` 的 `language`（`auto`、`zh-CN`、`zh-TW`、`en`），所有桌宠一起换，菜单、通知、设置窗口标题和桌宠头顶的话马上跟着换。
+支持简体中文（`zh-CN`）、繁體中文（`zh-TW`）和 English（`en`）。右键「设置…」→「通用」里选「语言」，全新安装默认「跟随系统」，加入多语言之前就在用的升级后保持简体中文；选择存在共用设置 `~/.claudia/app.json` 的 `language`（`auto`、`zh-CN`、`zh-TW`、`en`），所有桌宠一起换，菜单、通知、设置窗口标题和桌宠头顶的话马上跟着换。
 
 - 文字都在 `web/i18n/<语言>.json`（Windows 版、网页、Linux 外壳读同一份）；缺的键先用 `zh-CN` 的，再缺就显示键名。台词在 `characters/<角色>/lines.<语言>.json`。
 - 跟随系统时看 `LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE`（第一个不空的）：`zh_TW`、`zh_HK`、`zh_MO`、`zh_Hant*` 用繁體中文，其他 `zh*` 用简体中文，其余（含 `C`、`POSIX`）用 English。

@@ -98,7 +98,7 @@ class SetAppLanguageTests(IsolatedLocale):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        override = patch.multiple(store, APP_FILE=Path(tmp.name) / "app.json", app={})
+        override = patch.multiple(store, DATA=Path(tmp.name), APP_FILE=Path(tmp.name) / "app.json", app={})
         override.start()
         self.addCleanup(override.stop)
 
@@ -107,6 +107,20 @@ class SetAppLanguageTests(IsolatedLocale):
             self.assertEqual(store.set_app("language", value), (True, ""))
             self.assertEqual(store.app["language"], value)
             self.assertEqual(json.loads(store.APP_FILE.read_text(encoding="utf-8"))["language"], value)
+
+    def test_only_new_installs_follow_the_system(self):
+        with patch.dict("os.environ", {"LC_ALL": "en_US.UTF-8"}):
+            self.assertEqual(store.language(), "auto")
+            store.load_app()
+            (store.DATA / "settings.json").write_text("{}", encoding="utf-8")
+            store.load_app()   # second start
+            self.assertEqual((store.language(), i18n.current()), ("auto", "en"))
+            store.APP_FILE.write_text('{"deskLayer": "top"}', encoding="utf-8")   # used before languages existed
+            store.load_app()
+            self.assertEqual((store.language(), i18n.current()), ("zh-CN", "zh-CN"))
+            store.APP_FILE.unlink()   # before shared settings existed
+            store.load_app()
+            self.assertEqual((store.language(), i18n.current()), ("zh-CN", "zh-CN"))
 
     def test_rejects_anything_else(self):
         store.set_app("language", "en")

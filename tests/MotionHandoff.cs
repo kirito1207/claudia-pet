@@ -252,10 +252,19 @@ namespace Claudia
             Check((string)state["language"] == "zh-TW" && (string)state["locale"] == "zh-TW", "The settings page state lacks language / locale");
             Store.App = new Dictionary<string, object>();
             state = new Pet(null).SettingsState();
-            Check((string)state["language"] == "auto", "A missing language was not reported as auto");
+            Loc.Reload();
+            Check((string)state["language"] == "zh-CN" && Loc.Current == "zh-CN", "Someone who used the pet before languages existed did not stay on zh-CN");
+            string appFile = Path.Combine(Store.Data, "app.json"), settingsFile = Path.Combine(Store.Data, "settings.json");
+            File.Delete(appFile); File.WriteAllText(settingsFile, "{}"); Store.LoadApp();   // before shared settings existed
+            Check(Store.Language == "zh-CN", "An old settings.json without app.json did not stay on zh-CN");
+            File.Delete(appFile); File.Delete(settingsFile);
+            Store.PeekApp(); Check(Store.Language == "auto" && !File.Exists(appFile), "The first --ensure on a new install did not follow the system language");
+            Store.LoadApp(); File.WriteAllText(settingsFile, "{}"); Store.App = new Dictionary<string, object>(); Store.LoadApp();   // second start
+            Check(Store.Language == "auto", "A new install did not keep following the system language");
+            File.Delete(settingsFile);
             Check(!Store.SetApp("noSuchKey", "x", out var unknown) && unknown == Loc.T("err.settingUnknown"), "An unknown key was not rejected with the locale text");
             Store.App = new Dictionary<string, object>(); Loc.Select("zh-CN");
-            Console.WriteLine("PASS: language is accepted only as auto / zh-CN / zh-TW / en, saved, reloaded and handed to the settings page");
+            Console.WriteLine("PASS: language is accepted only as auto / zh-CN / zh-TW / en, saved, reloaded and handed to the settings page; new installs follow the system, earlier users stay on zh-CN");
         }
 
         public static void TestLocResolve()

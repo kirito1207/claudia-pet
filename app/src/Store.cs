@@ -121,10 +121,14 @@ namespace Claudia
             {
                 var old = ReadJson(Path.Combine(Data, "settings.json")) ?? new Dictionary<string, object>();
                 d = AppKeys.Where(old.ContainsKey).ToDictionary(k => k, k => old[k]);
+                if (FreshData) d["language"] = "auto";
                 SaveApp(d);
             }
             App = d;
         }
+        static bool FreshData => !File.Exists(AppFile) && !File.Exists(Path.Combine(Data, "settings.json"));
+        /// <summary>界面语言设置（auto 或某种语言）。全新安装跟随系统；加语言之前就在用的人没存过这一项，保持简体中文，不能升级一次界面就换了语言</summary>
+        public static string Language => App.TryGetValue("language", out var v) && v is string s && Loc.IsSetting(s) ? s : FreshData ? "auto" : Loc.Fallback;
         /// <summary>只读 app.json、不迁移也不写文件：--ensure / --mcp / --connect 这些不开界面的入口取语言用</summary>
         public static void PeekApp() => App = ReadJson(AppFile) ?? new Dictionary<string, object>();
         public static bool SaveApp(Dictionary<string, object> d = null)

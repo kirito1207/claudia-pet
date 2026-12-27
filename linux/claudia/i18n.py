@@ -1,7 +1,7 @@
 """界面语言：简体中文 zh-CN、繁體中文 zh-TW、English en（Windows 版是 app/src/Loc.cs，网页是 web/i18n.js，三边读同一份文件）。
 
 文字都在 web/i18n/<语言>.json（扁平的键，{名字} 是占位符）。缺的键先用 zh-CN 的，再缺就显示键名本身。
-设置 language（共用设置 app.json）：没写或 auto 跟随系统，或者直接写某种语言。不依赖 Qt。
+设置 language（共用设置 app.json）：auto 跟随系统，或者直接写某种语言；没写见 store.language。不依赖 Qt。
 """
 import os
 import re
@@ -44,7 +44,7 @@ def pick(setting, system=None):
 def reload():
     """重读设置里的 language（store.app）：load_app 之后、共用设置变了之后调。返回实际用的语言"""
     from . import store
-    select(pick(store.app.get("language")))
+    select(pick(store.language()))
     return _current
 
 
