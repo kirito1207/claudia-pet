@@ -107,6 +107,7 @@ namespace Claudia
         void ApplyScale(double scale, Anchor anchor = Anchor.Bottom)
         {
             Native.GetWindowRect(hwnd, out var old);
+            var standing = OnFloor(old, BodyMargins().b);
             ResizeHost(scale);
             UpdateHitRects();
             shownZoom = scale;
@@ -117,6 +118,7 @@ namespace Claudia
             var (x, y) = PlaceWindow(old, w, h, shownFootPx > 0 ? shownFootPx : footPx, footPx, anchor);
             shownFootPx = footPx;
             if (anchor == Anchor.Corner && !desktopMode) { lastClaude = null; FollowPlace(); return; }   // 位置没变，不用存
+            if (standing && AreaRect(out var a)) { var (_, mt, _, mb) = BodyMargins(); y = FeetFloor(a, h, mt, mb); }   // 脚下的空位跟着大小变，只保住窗口底边的话脚会悬空
             Native.MoveTo(hwnd, x, y);
             SavePosition();   // 会把她夹回 Claude 窗口里，并记下新的相对位置
         }

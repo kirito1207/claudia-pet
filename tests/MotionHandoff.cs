@@ -191,6 +191,24 @@ namespace Claudia
                 Report(hidden, 0);
                 Check(Top(hidden) == area.Bottom - windowHeight + mb, "A dragged pet was moved by a text toggle");
                 hidden.dragging = false;
+                // changing the pet size keeps the feet of a standing pet on the floor, and leaves one in the air at its height
+                foreach (var feetGapNow in new[] { gap, 0 })
+                {
+                    var sized = Create();
+                    Report(sized, feetGapNow);
+                    sized.PlaceOnDesktop();
+                    foreach (var scale in new[] { 1.6, 0.6, 1.0 })
+                    {
+                        sized.ApplyScale(scale);
+                        Native.GetWindowRect(sized.hwnd, out var r);
+                        Check(Math.Abs(r.Bottom - sized.BodyMargins().b - area.Bottom) <= 1, "Size " + scale + " took the feet off the floor by " + (area.Bottom - r.Bottom + sized.BodyMargins().b) + " px (gap " + feetGapNow + ")");
+                    }
+                    Native.GetWindowRect(sized.hwnd, out var up); Native.MoveTo(sized.hwnd, up.Left, up.Top - 150);
+                    sized.ApplyScale(1.2);
+                    Native.GetWindowRect(sized.hwnd, out var now);
+                    Check(now.Bottom == up.Bottom - 150, "Changing the size moved a pet in the air");
+                    sized.Host.Dispose();
+                }
                 hidden.Host.Dispose(); shown.Host.Dispose(); plain.Host.Dispose(); odd.Host.Dispose();
             }
             finally { Store.Settings = oldSettings; }

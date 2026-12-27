@@ -821,15 +821,17 @@ class Pet:
         min_y, max_y = t - mt, max(t - mt, b - self.h + mb)
         return min_x, min_y, max_x, max_y
 
+    def on_floor(self, b):
+        """脚是不是站在底边上（b = 脚下的空位）。差 2 像素内都算：取整、改窗口大小时有误差。没在摆着或本体范围未知时不算"""
+        return bool(self.shown and self.known_body_margins()) and abs(self.y - (self.bounds()[3] - self.body_margins()[3] + b)) <= 2
+
     def replace_for_feet_gap(self, old_b):
         """网页报来的脚底空位变了（名牌、额度开关，文字大小）：站在旧地板上的她落到新地板，别处的只按新地板夹；
         位置是存下的离右下角多远，不跟着改的话下次 Claude 窗口一动她又跳回旧的高度。横向不动。没在摆着（藏着、拖着、飞着）或本体范围未知时不管"""
         if self.dragging or self.flying or self.window is None or not self.shown or not self.known_body_margins():
             return
-        x0, y0, x1, y1 = self.bounds()
-        b = self.body_margins()[3]
-        y = y1 if abs(self.y - (y1 - b + old_b)) <= 2 else self.y   # 差 2 像素内算站在地板上（取整、文字大小改窗口时的误差）
-        y = _clamp(y, y0, y1)
+        _, y0, _, y1 = self.bounds()
+        y = _clamp(y1 if self.on_floor(old_b) else self.y, y0, y1)
         if y != self.y:
             self.move_to(self.x, y)
             self.save_position()
@@ -1312,6 +1314,7 @@ class Pet:
 
     def apply_scale(self, scale, anchor="bottom"):
         old = (self.x, self.y, self.x + self.w, self.y + self.h)
+        standing = self.on_floor(self.body_margins()[3])
         w, h = max(1, round(self.page_w * scale)), max(1, round(self.page_h * scale))
         self.w, self.h = w, h
         self.window.setFixedSize(w, h)
@@ -1332,6 +1335,8 @@ class Pet:
             self.last_claude = None
             self.follow_place()
             return
+        if standing:   # 脚下的空位跟着大小变，只保住窗口底边的话脚会悬空
+            y = self.bounds()[3]
         self.move_to(x, y)
         self.save_position()
 
