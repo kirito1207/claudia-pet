@@ -427,6 +427,21 @@ namespace Claudia
             const string FollowMark = "ClaudiaFollowing";
             public static void Mark(IntPtr pet, IntPtr claude) { if (claude == IntPtr.Zero) RemoveProp(pet, FollowMark); else SetProp(pet, FollowMark, claude); }
 
+            const string MenuMark = "ClaudiaMenu";
+            /// <summary>给右键菜单、托盘菜单贴标记，别的进程的桌宠也认得出来</summary>
+            public static void MarkMenu(IntPtr menu) => SetProp(menu, MenuMark, new IntPtr(1));
+            /// <summary>开着的桌宠菜单（含子菜单，哪只桌宠的都算）里排在最下面的窗口，没开是 0。还没置顶的不算：插到它下面会丢掉自己的置顶</summary>
+            public static IntPtr OpenMenu()
+            {
+                var menu = IntPtr.Zero;
+                Native.EnumWindows((w, _) =>   // 从最上面往下数
+                {
+                    if (Native.IsWindowVisible(w) && GetProp(w, MenuMark) != IntPtr.Zero && (Native.GetWindowLong(w, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0) menu = w;
+                    return true;
+                }, IntPtr.Zero);
+                return menu;
+            }
+
             /// <summary>从紧挨 Claude 的那个窗口往上，依次给出 (窗口, 看不看得见, 标记)；最多看 64 个，够用了</summary>
             static IEnumerable<(IntPtr, bool, IntPtr)> Above(IntPtr claude)
             {

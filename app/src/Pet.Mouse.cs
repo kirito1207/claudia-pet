@@ -108,7 +108,7 @@ namespace Claudia
             }
             void Detach(Forms.ToolStripDropDown d)
             {
-                d.VisibleChanged += (_, __) => { if (d.Visible) SetOwner(d.Handle, menuOwner.Handle); };   // 这时属主已经定了、还没置顶
+                d.VisibleChanged += (_, __) => { if (d.Visible) { SetOwner(d.Handle, menuOwner.Handle); FollowNative.MarkMenu(d.Handle); } };   // 这时属主已经定了、还没置顶
                 foreach (var i in d.Items.OfType<Forms.ToolStripDropDownItem>()) if (i.HasDropDownItems) Detach(i.DropDown);
             }
             Detach(menu);

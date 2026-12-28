@@ -77,8 +77,26 @@ namespace Claudia
             if (yieldNow != yielding) Store.Log(yieldNow ? $"有全屏窗口（{FullscreenNative.Describe(FullscreenNative.GetForegroundWindow())}，系统状态 {FullscreenNative.State()}）：让开" : "全屏结束：回到最上面");
             yielding = yieldNow;
             if (DeskLayer == "normal" || yieldNow) Native.DropFromTop(hwnd);
-            else Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            else
+            {
+                var menu = FollowNative.OpenMenu();   // 有桌宠的菜单开着（自己的、别的桌宠的都算）就钉在它下面，不盖住它
+                Native.SetWindowPos(hwnd, menu != IntPtr.Zero ? menu : Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            }
         }
+
+        /// <summary>系统激活她的窗口时要把她提到最上面：有桌宠的菜单开着，就改成排在菜单下面（DirectHost 收到 WM_WINDOWPOSCHANGING 时调）。
+        /// 前台是别的程序时点她的菜单就会这样（右键那一下已经让她成了自己线程里的活动窗口）：她盖住菜单，这一下点到她身上，「设置」打不开（2026-12-28 实测）。
+        /// 看标志分辨，不看 after：她名下挂着输入法窗口，往上提和往下放给的都是它。自己摆层级都带 NOACTIVATE，这儿不管</summary>
+        public static void StayBelowMenu(IntPtr pet, IntPtr windowPos)
+        {
+            var p = Marshal.PtrToStructure<WINDOWPOS>(windowPos);
+            if ((p.flags & (Native.SWP_NOZORDER | Native.SWP_NOACTIVATE)) != 0 || (Native.GetWindowLong(pet, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) == 0) return;
+            var menu = FollowNative.OpenMenu();
+            if (menu == IntPtr.Zero) return;
+            p.after = menu;
+            Marshal.StructureToPtr(p, windowPos, false);
+        }
+        [StructLayout(LayoutKind.Sequential)] struct WINDOWPOS { public IntPtr hwnd, after; public int x, y, cx, cy; public uint flags; }
 
         void SetDeskLayer(object value)
         {

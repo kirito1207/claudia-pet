@@ -330,7 +330,45 @@ namespace Claudia
             }
             Console.WriteLine("PASS: the right-click menu and its submenus are not owned by the pet window");
         }
+        // While a pet's menu is open no pet may go above it. The right-click makes hers the active window of her thread, so with another program in front the click on the menu
+        // makes Windows lift her above it, and the click lands on her instead of on the item: Settings never opens. Pets also go back on top when the window in front changes (2026-12-28)
+        public static void TestMenuStaysOnTop()
+        {
+            var oldApp = Store.App;
+            Store.App = new Dictionary<string, object> { ["deskLayer"] = "top" };   // whatever is in front while testing, do not make way for it
+            try
+            {
+                using (var her = new DirectHost("test", 200, 200)) using (var other = new DirectHost("test", 200, 200))
+                using (var menu = new System.Windows.Forms.ContextMenuStrip())
+                {
+                    void Raise(DirectHost pet) => new Pet(null) { Host = pet, hwnd = pet.Handle, desktopMode = true }.UpdateDeskLayer();
+                    bool Topmost(DirectHost pet) => (Native.GetWindowLong(pet.Handle, Native.GWL_EXSTYLE) & 0x8) != 0;
+                    bool Above(IntPtr a, IntPtr b) { while (b != IntPtr.Zero && b != a) b = OwnerOf(b, 3 /* GW_HWNDPREV: the one above */); return b == a; }
+                    var wrong = new List<string>();
+                    menu.Items.Add("item");
+                    her.Show(); other.Show(); Raise(other); Raise(her);
+                    SetActiveWindow(her.Handle);   // the right-click, before the menu opens
+                    OpenMenu(menu, new Point(-3000, -3000));
+                    BringWindowToTop(her.Handle);   // what Windows does at the click on the menu
+                    if (!Above(menu.Handle, her.Handle)) wrong.Add("the click on her menu put her above it");
+                    Native.SetWindowPos(her.Handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+                    if (Topmost(her)) wrong.Add("she no longer makes way for a full-screen program");
+                    Raise(her);
+                    if (!Topmost(her)) wrong.Add("she did not go back on top");
+                    if (!Above(menu.Handle, her.Handle)) wrong.Add("going back on top put her above her own menu");
+                    Raise(other);
+                    if (!Above(menu.Handle, other.Handle)) wrong.Add("another pet went above her menu");
+                    menu.Close();
+                    Raise(her); Raise(other);
+                    if (!Above(other.Handle, her.Handle)) wrong.Add("with the menu closed a pet no longer gets back on top");
+                    Check(wrong.Count == 0, string.Join("; ", wrong));
+                }
+            }
+            finally { Store.App = oldApp; }
+            Console.WriteLine("PASS: no pet goes above an open right-click menu, and they get back on top once it is closed");
+        }
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindow")] static extern IntPtr OwnerOf(IntPtr h, uint cmd);
         sealed class FakeClaude : System.Windows.Forms.Form
         {
@@ -1125,7 +1163,7 @@ namespace Claudia
             var data = Path.Combine(Path.GetTempPath(), "claudia-" + id);
             Environment.SetEnvironmentVariable("CLAUDIA_DATA_DIR", data);
             Environment.SetEnvironmentVariable("CLAUDIA_STATE_DIR", Path.Combine(data, "state"));
-            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestViewingTitle(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestClaudeConfigAndQuit(data); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
+            try { Pet.TestHandoff(); Pet.TestDeskPosition(); Pet.TestFeetOnBottom(); Pet.TestFeetOnToggleFollow(); Pet.TestFollowPosition(); Pet.TestMenuOwner(); Pet.TestMenuStaysOnTop(); Pet.TestViewingTitle(); Pet.TestAppearance(); Pet.TestLanguageSetting(); Pet.TestLocResolve(); Pet.TestLocLookup(); Pet.TestMenuFromLocale(id + "-i18n"); Pet.TestLocKeysExist(); Pet.TestLineTables(id + "-lines"); TestCharacterMigration(id); TestLegacyMirrorMigration(id + "-legacy"); TestZOrder(); TestClaudeDesktop(); TestClaudeConfigAndQuit(data); TestPetParts(); TestUpdateCheck(); TestPetHub(); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
             finally
             {

@@ -73,6 +73,7 @@ namespace Claudia
         protected override void OnPaintBackground(Forms.PaintEventArgs e) { }   // 没有重定向画布，画了也看不见
         protected override void WndProc(ref Forms.Message m)
         {
+            if (m.Msg == WM_WINDOWPOSCHANGING) Pet.StayBelowMenu(Handle, m.LParam);
             RawMessage?.Invoke(m.Msg, m.WParam, m.LParam);   // 只通知、不拦（AppBar 的全屏通知要 lParam，见 Pet.Fullscreen）
             if (MessageHook != null && MessageHook(m.Msg, m.WParam)) { m.Result = IntPtr.Zero; return; }
             base.WndProc(ref m);
@@ -82,7 +83,7 @@ namespace Claudia
         }
         /// <summary>窗口所在屏幕的系统缩放变了（WM_DPICHANGED）</summary>
         public event EventHandler DpiScaleChanged;
-        const int WM_DPICHANGED = 0x02E0;
+        const int WM_DPICHANGED = 0x02E0, WM_WINDOWPOSCHANGING = 0x0046;
 
         /// <summary>浏览器进程挂了（网页控件废了）：换一个新的网页控件，返回旧的（调用方 Dispose）</summary>
         public WebView2 ReplaceWeb()
