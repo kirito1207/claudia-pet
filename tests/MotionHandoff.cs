@@ -194,7 +194,7 @@ namespace Claudia
                 // changing the pet size keeps the feet of a standing pet on the floor, and leaves one in the air at its height
                 foreach (var feetGapNow in new[] { gap, 0 })
                 {
-                    var sized = Create();
+                    var sized = Create(); Store.Settings.Remove("desk");   // not the spot the previous round left in the air
                     Report(sized, feetGapNow);
                     sized.PlaceOnDesktop();
                     foreach (var scale in new[] { 1.6, 0.6, 1.0 })
