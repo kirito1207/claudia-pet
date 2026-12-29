@@ -36,6 +36,7 @@ namespace Claudia
             try { tray.Icon = new System.Drawing.Icon(Path.Combine(Store.Install, "AppIcon.ico")); } catch { tray.Icon = System.Drawing.SystemIcons.Application; }
             var trayMenu = new Forms.ContextMenuStrip();
             trayMenu.Opening += (_, e) => { FillTrayMenu(trayMenu); e.Cancel = false; };
+            trayMenu.HandleCreated += (_, __) => FollowNative.MarkMenu(trayMenu.Handle);
             tray.ContextMenuStrip = trayMenu;
             tray.DoubleClick += (_, __) => ShowAgain();   // 只叫出来、不挪位置（2026-11-07 用户定）；要回默认位置用菜单
             RegisterHideHotKey();
